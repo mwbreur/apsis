@@ -1,4 +1,4 @@
-use orbit_console_lib::github::Api;
+use apsis_console_lib::github::Api;
 
 /// Read-only smoke test against the real GitHub API.
 /// Set GITHUB_TOKEN to a token with read access to the test repositories.

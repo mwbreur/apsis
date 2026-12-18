@@ -126,7 +126,7 @@ def inline_body(f: Finding, *, allow_suggestions: bool = True) -> str:
         fence = _fence(example)
         parts.append(f"**Example replacement**\n\n{fence}\n{example}\n{fence}")
     if f.check != "autofix":
-        parts.append("<sub>Orbit · reply `/bot dispute " + _key(f.key) + " <reason>` if this is wrong</sub>")
+        parts.append("<sub>Apsis · reply `/bot dispute " + _key(f.key) + " <reason>` if this is wrong</sub>")
     return "\n\n".join(parts)
 
 
@@ -180,7 +180,7 @@ def _render(pr, findings, notes, state, cfg, fixed, triage, compact) -> str:
 
     out = [MARKER]
     if method := state.get("posting_method"):
-        out.append(f"\n**Orbit · Posted via {clean(method)}**")
+        out.append(f"\n**Apsis · Posted via {clean(method)}**")
     if cfg.get("comments", {}).get("tag_author") and _GITHUB_LOGIN.fullmatch(pr.author):
         out.append(f"\nReview for @{pr.author}.\n")
     if overlaps:
@@ -213,7 +213,7 @@ def _render(pr, findings, notes, state, cfg, fixed, triage, compact) -> str:
                    "See the checks and run details for the latest status.")
     elif state.get("llm_pending"):
         heading = "Required checks passed" if state.get("ready") else "Pre-review: waiting for model review"
-        out.append(f"### {heading}\n\nModel review is pending. Orbit will retry on the next review run.")
+        out.append(f"### {heading}\n\nModel review is pending. Apsis will retry on the next review run.")
     else:
         out.append("### Pre-review passed\n")
         if potential:
@@ -254,7 +254,7 @@ def _render(pr, findings, notes, state, cfg, fixed, triage, compact) -> str:
         "- Maintainers: `/bot ready`, `/bot resolve <key>`, `/bot pause`, `/bot resume`, `/bot ignore <check>`\n\n"
         "</details>"
     )
-    out.append(f"\n<sub>Automated pre-review of {pr.head_sha[:7]} by Orbit. Maintainers make the final call.</sub>")
+    out.append(f"\n<sub>Automated pre-review of {pr.head_sha[:7]} by Apsis. Maintainers make the final call.</sub>")
     out.append(f"<!-- prbot:state {encode_state(state)} -->")
     return "\n".join(out)
 

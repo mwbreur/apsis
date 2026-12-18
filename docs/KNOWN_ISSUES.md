@@ -1,29 +1,29 @@
 # Verification and open work
 
-## Verified in itsflownium/orbit
+## Verified in itsflownium/apsis
 
 - GitHub Actions ran the analysis job on ten same-repository test PRs. The original
   template's token received a 403 from the pull-request API on the private repo.
   Adding `pull-requests: read` let the job fetch PR data and upload artifacts.
-- Orbit downloaded the real artifacts, set commit statuses and labels, and
+- Apsis downloaded the real artifacts, set commit statuses and labels, and
   created or updated GitHub comments from a local review runner.
 - Hermes Agent served `deepseek/deepseek-v4.1-flash` through Nous Portal.
-  Orbit posted review findings and author-facing instructions in comment mode.
+  Apsis posted review findings and author-facing instructions in comment mode.
 - In commit mode a test fix removed one unused import from a test branch. The
   new commit triggered GitHub Actions. The default workflow token resolved to
   `github-actions[bot]` in the analysis job.
 - Analysis and CI completions on this repository start the native
   `workflow_run` writer on `main`.
 - A VM timer triggered a catch-up review of PR #43 on its original commit.
-  Orbit posted as the GitHub Actions bot using DeepSeek through Nous Portal.
+  Apsis posted as the GitHub Actions bot using DeepSeek through Nous Portal.
 
 ## Verified locally
 
-- A fresh Python environment installed Orbit both from a wheel and as an
-  editable checkout. The `orbit` command loaded both sample configurations.
+- A fresh Python environment installed Apsis both from a wheel and as an
+  editable checkout. The `apsis` command loaded both sample configurations.
   Both example workflows resolved the vendored composite action, and its
   install step ran in separate job-local environments.
-- A local Git fixture verified that Orbit posts a suggestion when a fork
+- A local Git fixture verified that Apsis posts a suggestion when a fork
   disallows edits and commits a fix to the feature branch when it allows them.
   REST fixtures verified separate summary comments for distinct GitHub App identities.
 

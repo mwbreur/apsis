@@ -1,4 +1,4 @@
-name: Orbit catch-up clock
+name: Apsis catch-up clock
 
 on:
   workflow_dispatch:
@@ -6,16 +6,16 @@ on:
 permissions: {}
 
 concurrency:
-  group: orbit-catch-up-clock
+  group: apsis-catch-up-clock
   cancel-in-progress: false
 
 jobs:
   tick:
-    if: github.ref_name == github.event.repository.default_branch && vars.ORBIT_CATCH_UP_CLOCK == 'enabled'
+    if: github.ref_name == github.event.repository.default_branch && vars.APSIS_CATCH_UP_CLOCK == 'enabled'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     environment:
-      name: orbit-catch-up-clock
+      name: apsis-catch-up-clock
       deployment: false
     permissions:
       actions: write
@@ -29,7 +29,7 @@ jobs:
           run_api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           elapsed=$(gh api "$run_api" --jq '(now - (.created_at | fromdateiso8601)) | floor')
           if (( elapsed < 50 )); then
-            echo "::error::Set a wait timer of at least one minute on the orbit-catch-up-clock environment."
+            echo "::error::Set a wait timer of at least one minute on the apsis-catch-up-clock environment."
             exit 1
           fi
           echo "GitHub's environment timer released this run after ${elapsed}s."
@@ -49,7 +49,7 @@ jobs:
           }
 
           # Keep the clock running even if this tick's review dispatch fails.
-          dispatch orbit-catch-up-clock.yml
+          dispatch apsis-catch-up-clock.yml
           echo "Queued the next clock run."
 
           open_prs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
@@ -70,4 +70,4 @@ jobs:
           fi
 
           dispatch prereview-catch-up.yml
-          echo "Dispatched Orbit catch-up."
+          echo "Dispatched Apsis catch-up."

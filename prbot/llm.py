@@ -3,7 +3,7 @@
 Providers:
   hermes             - (default) Nous Research Hermes models behind any OpenAI-compatible
                        server: vLLM, SGLang, Ollama, llama.cpp, or a hosted endpoint.
-                       ORBIT_LLM_BASE_URL (e.g. http://localhost:8000/v1), optional ORBIT_LLM_API_KEY.
+                       APSIS_LLM_BASE_URL (e.g. http://localhost:8000/v1), optional APSIS_LLM_API_KEY.
   openai-compatible  - same transport with a generic prompt, for other open models.
   anthropic          - Anthropic API via the optional SDK (ANTHROPIC_API_KEY).
 
@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from . import orbit_env
+from . import apsis_env
 from .count_examples import verify_range_count
 from .diffutil import added_lines, glob_match, head_lines, patch_lines
 from .github import SSL_CONTEXT, GitHubError
@@ -326,7 +326,7 @@ def resolve_provider_name(cfg: dict) -> str | None:
     llm = cfg["llm"]
     provider = llm.get("provider", "auto")
     if provider == "auto":
-        if llm.get("base_url") or orbit_env("LLM_BASE_URL"):
+        if llm.get("base_url") or apsis_env("LLM_BASE_URL"):
             return "hermes"
         if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
             return "anthropic"
@@ -346,7 +346,7 @@ def model_for(cfg: dict, role: str) -> str | None:
 def make_provider(cfg: dict) -> Provider | None:
     llm = cfg["llm"]
     provider = resolve_provider_name(cfg)
-    base_url = llm.get("base_url") or orbit_env("LLM_BASE_URL")
+    base_url = llm.get("base_url") or apsis_env("LLM_BASE_URL")
     if provider is None:
         return None
     if provider == "anthropic":
@@ -360,13 +360,13 @@ def make_provider(cfg: dict) -> Provider | None:
             return None
     if provider in ("hermes", "openai-compatible"):
         if not base_url:
-            log.warning("%s provider needs llm.base_url or ORBIT_LLM_BASE_URL", provider)
+            log.warning("%s provider needs llm.base_url or APSIS_LLM_BASE_URL", provider)
             return None
         if not model_for(cfg, "review_model"):
             log.warning("set llm.review_model to the model name your server exposes")
             return None
         cls = HermesProvider if provider == "hermes" else OpenAICompatibleProvider
-        return cls(base_url, orbit_env("LLM_API_KEY"),
+        return cls(base_url, apsis_env("LLM_API_KEY"),
                    temperature=llm.get("temperature", 0.6), top_p=llm.get("top_p"),
                    json_mode=llm.get("json_mode", True))
     log.warning("unknown llm.provider %r", provider)

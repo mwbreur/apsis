@@ -18,8 +18,8 @@ jobs:
     # Use the normal review writer and its queue, runner selection, and posting identity.
     uses: ./.github/workflows/prereview.yml
     secrets:
-      ORBIT_USER_REVIEW_TOKEN: ${{ secrets.ORBIT_USER_REVIEW_TOKEN || secrets.PRBOT_USER_REVIEW_TOKEN }}
-      ORBIT_PUSH_TOKEN: ${{ secrets.ORBIT_PUSH_TOKEN || secrets.PRBOT_PUSH_TOKEN }}
-      ORBIT_APP_PRIVATE_KEY: ${{ secrets.ORBIT_APP_PRIVATE_KEY || secrets.PRBOT_APP_PRIVATE_KEY }}
-      ORBIT_LLM_BASE_URL: ${{ secrets.ORBIT_LLM_BASE_URL || secrets.PRBOT_LLM_BASE_URL }}
-      ORBIT_LLM_API_KEY: ${{ secrets.ORBIT_LLM_API_KEY || secrets.PRBOT_LLM_API_KEY }}
+      APSIS_USER_REVIEW_TOKEN: ${{ secrets.APSIS_USER_REVIEW_TOKEN || secrets.PRBOT_USER_REVIEW_TOKEN }}
+      APSIS_PUSH_TOKEN: ${{ secrets.APSIS_PUSH_TOKEN || secrets.PRBOT_PUSH_TOKEN }}
+      APSIS_APP_PRIVATE_KEY: ${{ secrets.APSIS_APP_PRIVATE_KEY || secrets.PRBOT_APP_PRIVATE_KEY }}
+      APSIS_LLM_BASE_URL: ${{ secrets.APSIS_LLM_BASE_URL || secrets.PRBOT_LLM_BASE_URL }}
+      APSIS_LLM_API_KEY: ${{ secrets.APSIS_LLM_API_KEY || secrets.PRBOT_LLM_API_KEY }}

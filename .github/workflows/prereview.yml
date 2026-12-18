@@ -8,15 +8,15 @@ on:
     types: [created]
   workflow_call:
     secrets:
-      ORBIT_USER_REVIEW_TOKEN:
+      APSIS_USER_REVIEW_TOKEN:
         required: false
-      ORBIT_PUSH_TOKEN:
+      APSIS_PUSH_TOKEN:
         required: false
-      ORBIT_APP_PRIVATE_KEY:
+      APSIS_APP_PRIVATE_KEY:
         required: false
-      ORBIT_LLM_BASE_URL:
+      APSIS_LLM_BASE_URL:
         required: false
-      ORBIT_LLM_API_KEY:
+      APSIS_LLM_API_KEY:
         required: false
   workflow_dispatch:
     inputs:
@@ -56,8 +56,8 @@ jobs:
     runs-on: >-
       ${{ ((github.event_name != 'workflow_run' ||
         github.event.workflow_run.path == '.github/workflows/prereview-analyze.yml' ||
-        (vars.ORBIT_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) == 'user') &&
-        (vars.ORBIT_REVIEW_RUNNER || vars.PRBOT_REVIEW_RUNNER)) || 'ubuntu-latest' }}
+        (vars.APSIS_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) == 'user') &&
+        (vars.APSIS_REVIEW_RUNNER || vars.PRBOT_REVIEW_RUNNER)) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - name: Mask local runner paths
@@ -65,19 +65,19 @@ jobs:
         shell: bash
         run: |
           if [ -n "${HOME:-}" ]; then printf '::add-mask::%s\n' "$HOME"; fi
-          model_key="${ORBIT_LLM_API_KEY:-${PRBOT_LLM_API_KEY:-}}"
+          model_key="${APSIS_LLM_API_KEY:-${PRBOT_LLM_API_KEY:-}}"
           if [ -n "$model_key" ]; then printf '::add-mask::%s\n' "$model_key"; fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Create Orbit installation token
-        if: (vars.ORBIT_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) != 'user' && (vars.ORBIT_APP_ID || vars.PRBOT_APP_ID) != ''
-        id: orbit-token
+      - name: Create Apsis installation token
+        if: (vars.APSIS_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) != 'user' && (vars.APSIS_APP_ID || vars.PRBOT_APP_ID) != ''
+        id: apsis-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
         with:
-          app-id: ${{ vars.ORBIT_APP_ID || vars.PRBOT_APP_ID }}
-          private-key: ${{ secrets.ORBIT_APP_PRIVATE_KEY || secrets.PRBOT_APP_PRIVATE_KEY }}
+          app-id: ${{ vars.APSIS_APP_ID || vars.PRBOT_APP_ID }}
+          private-key: ${{ secrets.APSIS_APP_PRIVATE_KEY || secrets.PRBOT_APP_PRIVATE_KEY }}
           permission-actions: read
           permission-checks: read
           permission-contents: read
@@ -86,11 +86,11 @@ jobs:
           permission-statuses: write
       - uses: ./
         with:
-          github-token: ${{ steps.orbit-token.outputs.token || github.token }}
-          review-identity: ${{ vars.ORBIT_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY }}
-          user-review-token: ${{ (vars.ORBIT_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) == 'user' && (secrets.ORBIT_USER_REVIEW_TOKEN || secrets.PRBOT_USER_REVIEW_TOKEN) || '' }}
-          push-token: ${{ secrets.ORBIT_PUSH_TOKEN || secrets.PRBOT_PUSH_TOKEN }}
-          bot-login: ${{ steps.orbit-token.outputs.app-slug && format('{0}[bot]', steps.orbit-token.outputs.app-slug) || '' }}
+          github-token: ${{ steps.apsis-token.outputs.token || github.token }}
+          review-identity: ${{ vars.APSIS_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY }}
+          user-review-token: ${{ (vars.APSIS_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) == 'user' && (secrets.APSIS_USER_REVIEW_TOKEN || secrets.PRBOT_USER_REVIEW_TOKEN) || '' }}
+          push-token: ${{ secrets.APSIS_PUSH_TOKEN || secrets.PRBOT_PUSH_TOKEN }}
+          bot-login: ${{ steps.apsis-token.outputs.app-slug && format('{0}[bot]', steps.apsis-token.outputs.app-slug) || '' }}
           setup-python: ${{ runner.environment != 'self-hosted' }}
-          llm-base-url: ${{ secrets.ORBIT_LLM_BASE_URL || secrets.PRBOT_LLM_BASE_URL }}
-          llm-api-key: ${{ secrets.ORBIT_LLM_API_KEY || secrets.PRBOT_LLM_API_KEY }}
+          llm-base-url: ${{ secrets.APSIS_LLM_BASE_URL || secrets.PRBOT_LLM_BASE_URL }}
+          llm-api-key: ${{ secrets.APSIS_LLM_API_KEY || secrets.PRBOT_LLM_API_KEY }}

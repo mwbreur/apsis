@@ -1,4 +1,4 @@
-"""Exercise verified counts through the same findings Orbit posts to GitHub."""
+"""Exercise verified counts through the same findings Apsis posts to GitHub."""
 
 import pytest
 

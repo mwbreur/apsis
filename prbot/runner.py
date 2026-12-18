@@ -507,7 +507,7 @@ def render_report(repo: str, results: list[dict]) -> str:
     pending = [r for r in reviewed if r.get("waiting_on")]
     skipped = [r for r in results if r.get("skipped") not in (None, "unchanged") or r.get("paused")]
     errors = [r for r in results if r.get("error")]
-    lines = [f"# Orbit backlog report: {repo}", "", f"Generated {when}. {len(results)} open PRs scanned.", "",
+    lines = [f"# Apsis backlog report: {repo}", "", f"Generated {when}. {len(results)} open PRs scanned.", "",
              "| Bucket | PRs |", "| --- | --- |",
              f"| Ready for maintainer review | {len(ready)} |",
              f"| Needs changes from the author | {len(needs)} |",

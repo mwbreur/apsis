@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from . import __version__, analyzer, orbit_env
+from . import __version__, analyzer, apsis_env
 from .commands import handle_comment
 from .config import parse_config
 from .github import GitHub
@@ -143,8 +143,8 @@ def cmd_analyze(args, gh) -> int:
             log.error("%s is set; run `prbot analyze` in a step without secrets", var)
             return 2
     for name in ("PUSH_TOKEN", "CHECKS_TOKEN", "USER_REVIEW_TOKEN", "LLM_API_KEY"):
-        if orbit_env(name):
-            log.error("ORBIT_%s is set; run `orbit analyze` in a step without secrets", name)
+        if apsis_env(name):
+            log.error("APSIS_%s is set; run `apsis analyze` in a step without secrets", name)
             return 2
     data = analyzer.read_analysis_file(args.pr_json)
     if data.get("fetched") is False:
@@ -230,7 +230,7 @@ def cmd_event(args, gh: GitHub) -> int:
                 log.error("fresh_model requires a pull request number")
                 return 2
             try:
-                limit = int(inputs.get("limit") or orbit_env("SWEEP_LIMIT") or DEFAULT_CATCH_UP_LIMIT)
+                limit = int(inputs.get("limit") or apsis_env("SWEEP_LIMIT") or DEFAULT_CATCH_UP_LIMIT)
                 if limit < 1:
                     raise ValueError
             except ValueError:
@@ -264,7 +264,7 @@ def cmd_pins(args, gh) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Orbit reviews GitHub pull requests")
+    p = argparse.ArgumentParser(description="Apsis reviews GitHub pull requests")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--dry-run", action="store_true", help="read from GitHub but write nothing; print comments")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -326,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             log.error("%s", exc)
             return 2
-    gh = GitHub(token=token, api_url=api, dry_run=args.dry_run, checks_token=orbit_env("CHECKS_TOKEN"),
+    gh = GitHub(token=token, api_url=api, dry_run=args.dry_run, checks_token=apsis_env("CHECKS_TOKEN"),
                 using_git_credentials=args.use_git_credentials)
     if not gh.token:
         log.warning("no GITHUB_TOKEN/GH_TOKEN set; only public repos can be read and nothing can be written")

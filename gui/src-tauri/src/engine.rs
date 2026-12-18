@@ -1,7 +1,7 @@
 //! Local engine bridge for dry runs.
 //!
 //! The app does not implement any review logic. A dry run is a subprocess of the
-//! user's installed `orbit` engine with `--dry-run`, so checks, model calls, and
+//! user's installed `apsis` engine with `--dry-run`, so checks, model calls, and
 //! formatting are the real ones. The token goes to the child through the
 //! environment, never through argv or the webview.
 
@@ -26,7 +26,7 @@ pub struct DryRunArgs {
     pub engine_args: Vec<String>,
 }
 
-/// Build the argv for `orbit`. Global options must precede the subcommand in
+/// Build the argv for `apsis`. Global options must precede the subcommand in
 /// `prbot/cli.py`; the engine binary/args are already in `engine_args`.
 pub fn dry_run_args(
     engine_args: &[String],
@@ -55,7 +55,7 @@ pub async fn dry_run_review(args: DryRunArgs) -> Result<RunOutputDto, String> {
 async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, String> {
     let engine = args.engine.trim();
     if engine.is_empty() {
-        return Err("Enter the engine command, for example orbit.".into());
+        return Err("Enter the engine command, for example apsis.".into());
     }
     let repo = args.repo.trim();
     if repo.is_empty() {
@@ -106,8 +106,8 @@ mod tests {
     #[test]
     fn dry_run_args_put_global_flags_before_the_subcommand() {
         assert_eq!(
-            dry_run_args(&["run".into(), "orbit".into()], "o/r", 42, None),
-            ["run", "orbit", "--dry-run", "review", "o/r", "42"]
+            dry_run_args(&["run".into(), "apsis".into()], "o/r", 42, None),
+            ["run", "apsis", "--dry-run", "review", "o/r", "42"]
         );
         assert_eq!(
             dry_run_args(&[], "o/r", 7, Some("C:/repo")),

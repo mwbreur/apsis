@@ -1,14 +1,14 @@
-# Orbit
+# Apsis
 
-<img src="docs/orbit-logo.png" alt="Orbit logo" width="96" height="96">
+<img src="gui/static/logo.png" alt="Apsis logo" width="240" height="112">
 
-Orbit pre-reviews GitHub pull requests on any repository. It finds problems, then either
+Apsis pre-reviews GitHub pull requests on any repository. It finds problems, then either
 **fixes them** or **comments so the author can fix them**. A PR reaches the maintainer queue
 
 ## Apsis Console
 
 A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests
-and running `orbit review --dry-run`. It never writes to GitHub; the Python engine
+and running `apsis review --dry-run`. It never writes to GitHub; the Python engine
 remains the only writer. See [gui/README.md](gui/README.md) for run/auth notes.
 
 ![Apsis Console banner](gui/banner.png)
@@ -28,8 +28,8 @@ llm:
   review_model: deepseek/deepseek-v4.1-flash
 ```
 
-For Hermes or another compatible chat completions endpoint, configure `ORBIT_LLM_BASE_URL`
-and add `ORBIT_LLM_API_KEY` if the endpoint requires one. Most Orbit checks run without a model.
+For Hermes or another compatible chat completions endpoint, configure `APSIS_LLM_BASE_URL`
+and add `APSIS_LLM_API_KEY` if the endpoint requires one. Most Apsis checks run without a model.
 
 ## What it does on each PR
 
@@ -75,7 +75,7 @@ autofix:
   replacement is plain code in the comment. `off` and `enabled: false` also select this behavior.
 - `suggest` delivers available patches as GitHub suggestions the author can apply. An authorized
   `/bot fix` can explicitly request a commit.
-- `commit` applies supported lint and formatter patches with `ORBIT_PUSH_TOKEN`. It falls back to
+- `commit` applies supported lint and formatter patches with `APSIS_PUSH_TOKEN`. It falls back to
   suggestions when the branch cannot be updated. Set `update_branch: false` to keep branch
   synchronization manual. Model findings remain review feedback for the author.
 
@@ -87,7 +87,7 @@ Any OpenAI-compatible server works: vLLM, SGLang, Ollama, llama.cpp or a hosted 
 
 ```bash
 vllm serve NousResearch/Hermes-4-70B --port 8000
-export ORBIT_LLM_BASE_URL=http://localhost:8000/v1
+export APSIS_LLM_BASE_URL=http://localhost:8000/v1
 ```
 
 The default model names are the Hugging Face repo IDs:
@@ -115,8 +115,8 @@ In GitHub Actions, use the action's `anthropic-api-key` input.
 Use Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/itsflownium/orbit.git
-cd orbit
+git clone https://github.com/itsflownium/apsis.git
+cd apsis
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
@@ -126,32 +126,32 @@ export GITHUB_TOKEN=...   # any token that can read the repo
 Print the comment the bot would post on one PR, without writing anything:
 
 ```bash
-orbit --dry-run review OWNER/REPO 123
+apsis --dry-run review OWNER/REPO 123
 ```
 
 If Git already has an HTTPS credential for the repository, use its credential helper:
 
 ```bash
-orbit --dry-run --use-git-credentials review OWNER/REPO 123
+apsis --dry-run --use-git-credentials review OWNER/REPO 123
 ```
 
 Use the same command without `--dry-run` when you want to post under the signed-in GitHub account.
 For a standalone review process on a VM, supply that account's token as `GITHUB_TOKEN`.
 
-Use `orbit --dry-run review OWNER/REPO 123 --fresh-model` to request a new model review for the same commit.
+Use `apsis --dry-run review OWNER/REPO 123 --fresh-model` to request a new model review for the same commit.
 An ordinary recheck can reuse the last model result to avoid extra inference calls.
 
 Scan the backlog and write a report:
 
 ```bash
-orbit --dry-run sweep OWNER/REPO --limit 50 --report backlog.md
+apsis --dry-run sweep OWNER/REPO --limit 50 --report backlog.md
 ```
 
 To also run linters and fixers, pass a clone of the repo:
 
 ```bash
 git clone https://github.com/OWNER/REPO /tmp/repo
-orbit --dry-run --workspace /tmp/repo review OWNER/REPO 123
+apsis --dry-run --workspace /tmp/repo review OWNER/REPO 123
 ```
 
 ## Install on a repository (maintainers)
@@ -163,30 +163,30 @@ The bot runs as two workflows, so PR code never runs next to a secret:
 | [prereview-analyze.yml](examples/prereview-analyze.yml) | `pull_request` | read-only token, no secrets | Runs the repo's linters on the PR and uploads the results as an artifact |
 | [prereview-workflow.yml](examples/prereview-workflow.yml) | `pull_request_target`, `issue_comment`, `workflow_run`, schedule | write comments, labels, statuses | Reviews, comments, labels and fixes. Never runs PR code; reads the artifact as untrusted data |
 
-1. Copy a trusted Orbit checkout into `.github/actions/prbot/` in the target repository. If you
-   host Orbit as a separate action, update the `uses:` lines to a pinned commit the target can access.
+1. Copy a trusted Apsis checkout into `.github/actions/prbot/` in the target repository. If you
+   host Apsis as a separate action, update the `uses:` lines to a pinned commit the target can access.
 2. Copy `examples/prereview-analyze.yml` to `.github/workflows/prereview-analyze.yml` and
    `examples/prereview-workflow.yml` to `.github/workflows/prereview.yml`. Put the review workflow
    on the default branch to receive completion events. In `workflow_run.workflows`, keep
    `prereview-analyze` and replace `CI` with your CI workflow's name. The review workflow queues
    writes for the repository in one group.
 3. Optional secrets (privileged workflow only):
-   - `ORBIT_LLM_BASE_URL` and `ORBIT_LLM_API_KEY`: your Hermes endpoint.
-   - `ORBIT_PUSH_TOKEN`: a GitHub App or fine-grained token with `contents: write`. It's needed for fix
+   - `APSIS_LLM_BASE_URL` and `APSIS_LLM_API_KEY`: your Hermes endpoint.
+   - `APSIS_PUSH_TOKEN`: a GitHub App or fine-grained token with `contents: write`. It's needed for fix
      commits, because pushes made with the default token don't trigger CI.
-   - `ORBIT_ANTHROPIC_API_KEY` for the optional Anthropic provider.
+   - `APSIS_ANTHROPIC_API_KEY` for the optional Anthropic provider.
 4. If the bot posts with a GitHub App token, set the action's `bot-login` input to the app's login
    (e.g. `my-app[bot]`). The bot only trusts summary comments by that login.
 5. Start with `dry-run: "true"` in the privileged workflow, read the job logs, then turn it off.
 
-Set the repository variable `ORBIT_REVIEW_IDENTITY` to choose who posts. Both modes use the configured
+Set the repository variable `APSIS_REVIEW_IDENTITY` to choose who posts. Both modes use the configured
 model endpoint and runner. Each posting account owns its summary comment.
 
 - `bot` uses the GitHub Actions bot by default. This repository's workflow also supports an optional
-  GitHub App through `ORBIT_APP_ID` and `ORBIT_APP_PRIVATE_KEY`.
-- `user` posts as the GitHub account that owns the token in the `ORBIT_USER_REVIEW_TOKEN` repository
+  GitHub App through `APSIS_APP_ID` and `APSIS_APP_PRIVATE_KEY`.
+- `user` posts as the GitHub account that owns the token in the `APSIS_USER_REVIEW_TOKEN` repository
   secret. Use a fine-grained token limited to the repository being reviewed. You can instead provide
-  `ORBIT_USER_REVIEW_TOKEN` in the environment of a dedicated runner selected by `ORBIT_REVIEW_RUNNER`.
+  `APSIS_USER_REVIEW_TOKEN` in the environment of a dedicated runner selected by `APSIS_REVIEW_RUNNER`.
 
 Give your App or user token read access to Actions and Contents and write access to Issues,
 Pull requests and Commit statuses. Give an App token Checks read access too. GitHub does not offer
@@ -194,10 +194,10 @@ Checks access for fine-grained personal tokens, so the installed workflow reads 
 GitHub Actions' built-in token in user mode. For a custom workflow, the `checks-token` input can
 select another credential for reading checks.
 
-On a dedicated review runner, the action also reads `ORBIT_LLM_BASE_URL` and `ORBIT_LLM_API_KEY`
+On a dedicated review runner, the action also reads `APSIS_LLM_BASE_URL` and `APSIS_LLM_API_KEY`
 from the runner's environment. Explicit action inputs take precedence. With `setup-python: "false"`,
 the action builds an isolated environment using the runner's `python3` (3.10 or newer). This
-repository's installed workflow uses `ORBIT_REVIEW_RUNNER` as an optional repository variable for a
+repository's installed workflow uses `APSIS_REVIEW_RUNNER` as an optional repository variable for a
 runner serving Hermes locally when analysis completes. Existing installations can also supply the
 older setting prefix where it is listed as a workflow fallback.
 
@@ -213,20 +213,20 @@ Otherwise PRs stay "waiting for lint results".
 | success | Nothing blocks (or a maintainer said `/bot ready`), and the PR gets `bot:ready-for-review` |
 
 Set `checks.ci.required` to the exact check names or commit-status contexts you expect (for example,
-`[test]`). With blocking CI, Orbit waits for those results even if no check has started yet. Cancelled
-or stale runs need to be rerun. Orbit also waits while GitHub is calculating mergeability.
+`[test]`). With blocking CI, Apsis waits for those results even if no check has started yet. Cancelled
+or stale runs need to be rerun. Apsis also waits while GitHub is calculating mergeability.
 
 The scheduled catch-up checks the 20 most recently updated open PRs by default. It retries pending
 model reviews and lists PRs still waiting for lint in the Actions job summary. In this repository,
 `prereview-catch-up` is the timer and calls the normal `prereview` writer. If a lint result is missing
-or stale, rerun the analysis for that PR. Set `ORBIT_SWEEP_LIMIT` in the review workflow to change the
+or stale, rerun the analysis for that PR. Set `APSIS_SWEEP_LIMIT` in the review workflow to change the
 batch size.
 
-When GitHub's native schedule fails to deliver runs, the optional `Orbit catch-up clock` uses
+When GitHub's native schedule fails to deliver runs, the optional `Apsis catch-up clock` uses
 GitHub Actions' environment wait timer to start the same catch-up. On a public repository with
-these workflows installed, create an Actions environment named `orbit-catch-up-clock` with a
-10-minute wait timer. Set the repository variable `ORBIT_CATCH_UP_CLOCK` to `enabled`, then run
-`Orbit catch-up clock` once on the default branch. Each tick queues its successor and checks
+these workflows installed, create an Actions environment named `apsis-catch-up-clock` with a
+10-minute wait timer. Set the repository variable `APSIS_CATCH_UP_CLOCK` to `enabled`, then run
+`Apsis catch-up clock` once on the default branch. Each tick queues its successor and checks
 for open PRs before dispatching. Remove the variable and cancel the waiting clock run to stop it.
 
 ## Commands (comment on the PR)
@@ -279,10 +279,10 @@ Org membership alone is not enough.
   never appear in command arguments or logs, and they're dropped when downloads redirect to another host.
 - Model output is treated as untrusted. It can only become findings anchored to diff lines, and PR text is
   marked as untrusted in the prompt. For a simple Python range count with a literal call and expected
-  integer result in the PR description, Orbit checks the current and proposed counts from the source.
+  integer result in the PR description, Apsis checks the current and proposed counts from the source.
 - Deep reviews are capped per run (`llm.max_reviews_per_run`) and cached per commit, so re-runs on the
   same commit cost nothing.
-- Running `orbit review --workspace` locally runs the repo's tools on your machine. Use a dedicated clone.
+- Running `apsis review --workspace` locally runs the repo's tools on your machine. Use a dedicated clone.
   The bot refuses to run if the clone has uncommitted changes.
 
 ## Development
@@ -297,4 +297,4 @@ pytest -q
 
 ## License
 
-Orbit is available under the [MIT License](LICENSE).
+Apsis is available under the [MIT License](LICENSE).

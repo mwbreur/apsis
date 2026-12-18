@@ -3,12 +3,12 @@
 ![Apsis Console banner](banner.png)
 
 A read-only desktop console for GitHub repositories, intended as the front end for
-Orbit (this repo's pull-request pre-review bot). It lists repositories and open pull
+Apsis (this repo's pull-request pre-review bot). It lists repositories and open pull
 requests, shows CI/check state, and opens a PR detail view.
 
 The app does **not** write to GitHub. No comments, labels, statuses, or commits. The
-Python `orbit` engine remains the only writer; the console can run
-`orbit review --dry-run` and show exactly what would be posted.
+Python `apsis` engine remains the only writer; the console can run
+`apsis review --dry-run` and show exactly what would be posted.
 
 ## Design
 
@@ -21,7 +21,7 @@ The interface uses the dashboard palette: `#0b1020` canvas, `#121a28` panels,
 
 ![Brand sheet](brand/brand-sheet.jpg)
 
-`icon.png` is the 1024×1024 app icon extracted from the brand sheet,
+`icon.png` is the 1024×1024 app icon from the supplied brand sheet,
 `static/logo.png` is the primary Apsis logo, and `banner.png` is the GitHub
 repository banner from the bottom of the sheet. Source crops are in `brand/`
 (`icon-src.png`, `primary-logo.png`, `banner-src.png`).
@@ -30,7 +30,7 @@ repository banner from the bottom of the sheet. Source crops are in `brand/`
 
 - Tauri 2 (Rust core + system webview)
 - SvelteKit 3 / Svelte 5 / TypeScript, adapter-static (SPA)
-- GitHub REST/GraphQL in Rust, token stored in the OS keychain (`orbit-console` / `github`)
+- GitHub REST/GraphQL in Rust, token stored in the OS keychain (`apsis-console` / `github`)
 
 ## Run
 
@@ -102,14 +102,14 @@ runs and their source.
 The Dry run panel in a PR detail invokes the local engine:
 
 ```
-orbit --dry-run review OWNER/REPO NUMBER
+apsis --dry-run review OWNER/REPO NUMBER
 ```
 
 with optional `--workspace PATH` before the subcommand. The token is read from the OS
 keyring in Rust and passed to the child via `GITHUB_TOKEN` in the environment — never
 argv and never the webview. `--dry-run` makes the engine log writes instead of performing them.
 
-- Engine/args: set `orbit`, or `uv` with args `run orbit` if the CLI is not on PATH.
+- Engine/args: set `apsis`, or `uv` with args `run apsis` if the CLI is not on PATH.
 - Workspace: optional. With a clean clone of the base repo, the engine can run the repo's
   linters and show full analysis. Without one, deterministic checks still run and the result
   is typically "waiting for lint results".
@@ -119,11 +119,11 @@ argv and never the webview. `--dry-run` makes the engine log writes instead of p
 
 ## Real-world test checklist
 
-1. Install the NSIS build (or run `src-tauri/target/release/orbit-console.exe`).
+1. Install the NSIS build (or run `src-tauri/target/release/apsis-console.exe`).
 2. Connect with a fine-grained PAT scoped read-only to the repositories you want
    (Metadata, Contents, Pull requests, Issues, Checks, Commit statuses, Actions metadata).
 3. Select a repository with an open PR and open it.
-4. Set Engine to `orbit` (or the full path from `where orbit`); leave args empty.
+4. Set Engine to `apsis` (or the full path from `where apsis`); leave args empty.
    If the engine is not on PATH, the dry run reports "could not start engine".
 5. Click **Run dry run**. Expected: engine stdout with the dry-run summary/status and
    exit code 0. The app must not post comments, labels, or statuses.
@@ -139,5 +139,5 @@ ready for testing the read-only console and the dry-run bridge, not for automate
 1. Write actions through the engine, with engine-side authorization and serialization per
    PR: recheck, dispute, resolve, ignore, ready, then fix/commit only after the push-token
    path is tested.
-2. Structured engine output (`orbit review --json`) or a small `orbitd`, plus SQLite history
+2. Structured engine output (`apsis review --json`) or a small `apsisd`, plus SQLite history
    per head SHA and a backlog/sweep view.

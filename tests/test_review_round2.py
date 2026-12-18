@@ -232,8 +232,8 @@ def test_artifact_keys_must_be_plain():
 def test_action_passes_the_bot_login_through():
     action = yaml.safe_load(open(os.path.join(ROOT, "action.yml")))
     assert "bot-login" in action["inputs"]
-    review = next(s for s in action["runs"]["steps"] if "ORBIT_LOGIN" in s.get("env", {}))
-    assert review["env"]["ORBIT_LOGIN"] == "${{ inputs.bot-login }}"
+    review = next(s for s in action["runs"]["steps"] if "APSIS_LOGIN" in s.get("env", {}))
+    assert review["env"]["APSIS_LOGIN"] == "${{ inputs.bot-login }}"
     assert review["env"]["USER_REVIEW_TOKEN_INPUT"] == "${{ inputs.user-review-token }}"
 
 

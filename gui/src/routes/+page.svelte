@@ -283,11 +283,11 @@
                 </label>
                 <label class="field">
                   <span>Engine</span>
-                  <input bind:value={app.engine} placeholder="orbit" spellcheck="false" />
+                  <input bind:value={app.engine} placeholder="apsis" spellcheck="false" />
                 </label>
                 <label class="field">
                   <span>Engine args</span>
-                  <input bind:value={app.engineArgsText} placeholder="run orbit" spellcheck="false" />
+                  <input bind:value={app.engineArgsText} placeholder="run apsis" spellcheck="false" />
                 </label>
               </div>
 
@@ -308,9 +308,9 @@
                 <pre class="dryrun-output">{app.dryRunOutput.stdout}{app.dryRunOutput.stderr ? `\n--- stderr ---\n${app.dryRunOutput.stderr}` : ''}</pre>
               {:else}
                 <p class="muted small">
-                  Runs <code>orbit --dry-run review OWNER/REPO NUMBER</code> with the token in the child
+                  Runs <code>apsis --dry-run review OWNER/REPO NUMBER</code> with the token in the child
                   environment. Set the engine/args above if it is not on PATH (for example
-                  <code>uv</code> with args <code>run orbit</code> from the apsis checkout).
+                  <code>uv</code> with args <code>run apsis</code> from the apsis checkout).
                 </p>
               {/if}
             </section>

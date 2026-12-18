@@ -98,7 +98,7 @@ function demoPrs(repo: string): PrDto[] {
     {
       ...base,
       number: 42,
-      title: 'Fix orbit check caching when config changes',
+      title: 'Fix apsis check caching when config changes',
       author: 'mwbreur',
       additions: 210,
       deletions: 8,
@@ -163,7 +163,7 @@ class AppState {
   detailLoading = $state(false);
   detailError = $state<string | null>(null);
   workspace = $state('');
-  engine = $state('orbit');
+  engine = $state('apsis');
   engineArgsText = $state('');
   dryRunRunning = $state(false);
   dryRunOutput = $state<RunOutputDto | null>(null);
@@ -196,7 +196,7 @@ class AppState {
           stars: 12,
           updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
           defaultBranch: 'main',
-          description: 'Apsis Console demo: Orbit pre-reviews GitHub pull requests.',
+          description: 'Apsis Console demo: Apsis pre-reviews GitHub pull requests.',
         },
         {
           nameWithOwner: 'mwbreur/ValkyrieSSH',
@@ -310,7 +310,7 @@ class AppState {
     if (this.demo) {
       this.dryRunOutput = {
         exitCode: 0,
-        stdout: `Demo mode: the engine was not invoked.\n\nIn the real app this is the output of:\n  orbit --dry-run review ${this.selectedRepo} ${this.selectedNumber}\n\nThe text is the dry-run summary Orbit would post, or a "waiting for lint results" message when analysis has not run.`,
+        stdout: `Demo mode: the engine was not invoked.\n\nIn the real app this is the output of:\n  apsis --dry-run review ${this.selectedRepo} ${this.selectedNumber}\n\nThe text is the dry-run summary Apsis would post, or a "waiting for lint results" message when analysis has not run.`,
         stderr: ''
       };
       this.dryRunRunning = false;
@@ -326,7 +326,7 @@ class AppState {
         `${owner}/${name}`,
         this.selectedNumber,
         this.workspace.trim() || null,
-        this.engine.trim() || 'orbit',
+        this.engine.trim() || 'apsis',
         engineArgs
       );
     } catch (err) {

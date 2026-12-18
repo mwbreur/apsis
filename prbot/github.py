@@ -17,7 +17,7 @@ import urllib.request
 import zipfile
 from typing import Any, Iterator
 
-from . import orbit_env
+from . import apsis_env
 from .models import ChangedFile, PullRequest
 
 log = logging.getLogger(__name__)
@@ -194,7 +194,7 @@ class GitHub:
     # ------------------------------------------------------------------ reads
     def login(self) -> str:
         if self._login is None:
-            self._login = orbit_env("LOGIN")
+            self._login = apsis_env("LOGIN")
         if self._login is None:
             try:
                 self._login = self.request("GET", "/user").get("login", "")
@@ -206,7 +206,7 @@ class GitHub:
                     self._login = ""
             if not self._login:
                 self._login = "github-actions[bot]"
-                log.warning("could not determine the bot's login; assuming %s. Set ORBIT_LOGIN (action input "
+                log.warning("could not determine the bot's login; assuming %s. Set APSIS_LOGIN (action input "
                             "`bot-login`) when posting with a GitHub App token.", self._login)
             elif self._login.lower() == "github-actions" or self._login.lower() == "github-actions[bot]":
                 self._login = "github-actions[bot]"

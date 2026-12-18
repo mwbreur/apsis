@@ -1,7 +1,7 @@
 //! GitHub read access for the console.
 //!
 //! Everything here is read-only: repository/PR metadata and check runs. The engine
-//! (Orbit) remains the only component that writes to GitHub. Tokens are read from the
+//! (Apsis) remains the only component that writes to GitHub. Tokens are read from the
 //! OS keyring by the Tauri commands; this module never sees a token in a URL or argv.
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
