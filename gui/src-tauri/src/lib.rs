@@ -26,6 +26,7 @@ struct PendingDeviceAuth {
 pub struct AppState {
     token: Mutex<Option<String>>,
     pending_device: Mutex<Option<PendingDeviceAuth>>,
+    refresh_lock: tokio::sync::Mutex<()>,
 }
 
 impl AppState {
@@ -33,6 +34,7 @@ impl AppState {
         Self {
             token: Mutex::new(None),
             pending_device: Mutex::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -63,25 +65,30 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
-async fn token_from_state(state: &AppState) -> Result<Option<String>, String> {
-    let token = state.token().or_else(|| auth::read_token().ok());
-    let Some(token) = token else {
-        return Ok(None);
-    };
-    let Some((refresh, client_id, expires_at)) = auth::read_app_session()? else {
-        return Ok(Some(token));
-    };
-    if expires_at > unix_now().saturating_add(60) {
+fn stored_token(state: &AppState) -> Result<Option<String>, String> {
+    if let Some(token) = state.token() {
         return Ok(Some(token));
     }
+    match auth::read_token() {
+        Ok(token) => Ok(Some(token)),
+        // Do not turn a keyring failure into "signed out"; the caller needs
+        // to distinguish a storage problem from a missing credential.
+        Err(err) => Err(format!("could not read saved GitHub token: {err}")),
+    }
+}
 
+async fn refresh_access_token(
+    state: &AppState,
+    refresh_token: String,
+    client_id: String,
+) -> Result<Option<String>, String> {
     let response = reqwest::Client::new()
         .post("https://github.com/login/oauth/access_token")
         .header("Accept", "application/json")
         .form(&[
             ("client_id", client_id.as_str()),
             ("grant_type", "refresh_token"),
-            ("refresh_token", refresh.as_str()),
+            ("refresh_token", refresh_token.as_str()),
         ])
         .send()
         .await
@@ -98,12 +105,42 @@ async fn token_from_state(state: &AppState) -> Result<Option<String>, String> {
     let access = response
         .access_token
         .ok_or_else(|| "GitHub did not return a refreshed access token".to_string())?;
-    let next_refresh = response.refresh_token.unwrap_or(refresh);
+    let next_refresh = response.refresh_token.unwrap_or(refresh_token);
     let expiry = unix_now().saturating_add(response.expires_in.unwrap_or(28_800));
     auth::save_token(&access)?;
     auth::save_app_session(&next_refresh, &client_id, expiry)?;
     state.set_token(Some(access.clone()));
     Ok(Some(access))
+}
+
+async fn token_from_state(state: &AppState) -> Result<Option<String>, String> {
+    let token = stored_token(state)?;
+    let Some(token) = token else {
+        return Ok(None);
+    };
+    let needs_refresh = match auth::read_app_session()? {
+        Some((_, _, expires_at)) => expires_at <= unix_now().saturating_add(60),
+        None => return Ok(Some(token)),
+    };
+    if !needs_refresh {
+        return Ok(Some(token));
+    }
+
+    // Refresh tokens rotate, so serialize refreshes and re-read after locking.
+    // A second waiter then sees the freshly saved token and returns it without
+    // consuming the same refresh token twice.
+    let _refresh_guard = state.refresh_lock.lock().await;
+    let token = stored_token(state)?;
+    let Some(token) = token else {
+        return Ok(None);
+    };
+    let Some((refresh, client_id, expires_at)) = auth::read_app_session()? else {
+        return Ok(Some(token));
+    };
+    if expires_at > unix_now().saturating_add(60) {
+        return Ok(Some(token));
+    }
+    refresh_access_token(state, refresh, client_id).await
 }
 
 async fn api_from_state(state: &AppState) -> Result<Api, String> {
@@ -139,6 +176,17 @@ struct DeviceAuthPollDto {
     complete: bool,
     interval: u64,
     account: Option<AccountDto>,
+}
+
+fn device_error_is_terminal(error: &str) -> bool {
+    matches!(
+        error,
+        "access_denied"
+            | "expired_token"
+            | "invalid_grant"
+            | "bad_device_code"
+            | "bad_verification_code"
+    )
 }
 
 #[tauri::command]
@@ -238,20 +286,19 @@ async fn poll_github_app_login(state: State<'_, AppState>) -> Result<DeviceAuthP
                 account: None,
             });
         }
-        if error == "access_denied" {
+        if device_error_is_terminal(&error) {
             *state
                 .pending_device
                 .lock()
                 .map_err(|_| "device login state unavailable".to_string())? = None;
-            return Err("GitHub authorization was denied.".into());
+            return Err(match error.as_str() {
+                "access_denied" => "GitHub authorization was denied.".to_string(),
+                "expired_token" => "GitHub device code expired. Start the login again.".to_string(),
+                _ => "GitHub authorization ended. Start the login again.".to_string(),
+            });
         }
-        if error == "expired_token" {
-            *state
-                .pending_device
-                .lock()
-                .map_err(|_| "device login state unavailable".to_string())? = None;
-            return Err("GitHub device code expired. Start the login again.".into());
-        }
+        // Transient failures (for example a server error or bad response)
+        // keep the pending device code so the UI can retry with backoff.
         return Err(response.error_description.unwrap_or(error));
     }
 
@@ -292,8 +339,10 @@ async fn save_token(state: State<'_, AppState>, token: String) -> Result<Account
         return Err("Paste a GitHub personal access token.".into());
     }
 
-    github::save_token(&token)?;
+    // Clear the App session before replacing the PAT. If this fails, abort
+    // without changing the credential so the old authentication stays intact.
     auth::clear_app_session()?;
+    github::save_token(&token)?;
     // Keep the token in memory for this session as well as the keyring, so the
     // first repository load does not depend on a second keyring read.
     state.set_token(Some(token.clone()));
@@ -327,10 +376,17 @@ fn has_token() -> Result<bool, String> {
 
 #[tauri::command]
 fn clear_token(state: State<'_, AppState>) -> Result<(), String> {
-    github::clear_token()?;
-    auth::clear_app_session()?;
+    // Remove the access token first. If the App refresh entry cannot be
+    // removed, the app is already signed out of the access token; report the
+    // leftover cleanup error instead of leaving a valid PAT behind.
+    let token_result = github::clear_token();
+    let app_result = auth::clear_app_session();
     state.set_token(None);
-    Ok(())
+    match (token_result, app_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(e), _) => Err(e),
+        (_, Err(e)) => Err(e),
+    }
 }
 
 #[tauri::command]
@@ -496,7 +552,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_verification_server_error;
+    use super::{device_error_is_terminal, is_verification_server_error};
+
+    #[test]
+    fn marks_only_terminal_device_errors_as_stop() {
+        assert!(device_error_is_terminal("access_denied"));
+        assert!(device_error_is_terminal("expired_token"));
+        assert!(device_error_is_terminal("invalid_grant"));
+        assert!(!device_error_is_terminal("authorization_pending"));
+        assert!(!device_error_is_terminal("server_error"));
+    }
 
     #[test]
     fn keeps_tokens_when_github_is_unavailable() {

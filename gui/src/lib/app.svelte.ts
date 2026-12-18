@@ -370,20 +370,38 @@ class AppState {
         await api.openExternal(started.verification_uri);
         const deadline = Date.now() + started.expires_in * 1000;
         let interval = started.interval;
+        let retryAt = 0;
         while (Date.now() < deadline) {
-          await new Promise((resolve) => window.setTimeout(resolve, interval * 1000));
-          const result = await api.pollGithubAppLogin();
-          interval = result.interval;
-          if (result.complete && result.account) {
-            this.account = result.account;
-            this.repos = await api.repos();
-            this.demo = false;
-            this.githubAppLogin = null;
-            if (this.repos[0]) await this.selectRepo(this.repos[0].nameWithOwner);
-            return;
+          if (Date.now() < retryAt) {
+            await new Promise((resolve) => window.setTimeout(resolve, retryAt - Date.now()));
+          }
+          try {
+            const result = await api.pollGithubAppLogin();
+            interval = result.interval;
+            if (result.complete && result.account) {
+              this.account = result.account;
+              this.repos = await api.repos();
+              this.demo = false;
+              this.githubAppLogin = null;
+              if (this.repos[0]) await this.selectRepo(this.repos[0].nameWithOwner);
+              return;
+            }
+            retryAt = 0;
+          } catch (err) {
+            const message = errorMessage(err);
+            if (/expired|denied|invalid grant|No GitHub App login is pending/i.test(message)) {
+              this.account = null;
+              this.error = message;
+              this.githubAppLogin = null;
+              return;
+            }
+            retryAt = Date.now() + Math.max(interval, 2) * 1000;
+            this.error = `${message} Retrying sign-in…`;
           }
         }
-        throw new Error('GitHub device code expired. Start the login again.');
+        this.account = null;
+        this.error = 'GitHub device code expired. Start the login again.';
+        this.githubAppLogin = null;
       } catch (err) {
         this.account = null;
         this.error = errorMessage(err);
@@ -392,7 +410,6 @@ class AppState {
         this.busy = false;
       }
     }
-
     async selectRepo(repo: string): Promise<void> {
       this.selectedRepo = repo;
     this.prs = [];
