@@ -1,17 +1,17 @@
+import re
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_version_gate_accepts_current_consistent_metadata():
-    with (ROOT / "pyproject.toml").open("rb") as stream:
-        version = tomllib.load(stream)["project"]["version"]
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'(?ms)^\[project\]\s*.*?^version\s*=\s*"([^"]+)"', pyproject)
+    assert match
     result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "check_versions.py"), f"v{version}"],
+        [sys.executable, str(ROOT / "scripts" / "check_versions.py"), f"v{match.group(1)}"],
         cwd=ROOT,
         capture_output=True,
         text=True,
