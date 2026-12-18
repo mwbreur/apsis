@@ -87,10 +87,20 @@ const GITHUB_REFRESH_ACCOUNT: &str = "github-refresh";
 const GITHUB_APP_CLIENT_ID_ACCOUNT: &str = "github-app-client-id";
 const GITHUB_EXPIRY_ACCOUNT: &str = "github-token-expiry";
 
-pub fn save_app_session(refresh_token: &str, client_id: &str, expires_at: u64) -> Result<(), String> {
-    entry(GITHUB_REFRESH_ACCOUNT)?.set_password(refresh_token).map_err(|e| format!("keyring: {e}"))?;
-    entry(GITHUB_APP_CLIENT_ID_ACCOUNT)?.set_password(client_id).map_err(|e| format!("keyring: {e}"))?;
-    entry(GITHUB_EXPIRY_ACCOUNT)?.set_password(&expires_at.to_string()).map_err(|e| format!("keyring: {e}"))?;
+pub fn save_app_session(
+    refresh_token: &str,
+    client_id: &str,
+    expires_at: u64,
+) -> Result<(), String> {
+    entry(GITHUB_REFRESH_ACCOUNT)?
+        .set_password(refresh_token)
+        .map_err(|e| format!("keyring: {e}"))?;
+    entry(GITHUB_APP_CLIENT_ID_ACCOUNT)?
+        .set_password(client_id)
+        .map_err(|e| format!("keyring: {e}"))?;
+    entry(GITHUB_EXPIRY_ACCOUNT)?
+        .set_password(&expires_at.to_string())
+        .map_err(|e| format!("keyring: {e}"))?;
     Ok(())
 }
 
@@ -100,16 +110,23 @@ pub fn read_app_session() -> Result<Option<(String, String, u64)>, String> {
         Err(keyring::error::Error::NoEntry) => return Ok(None),
         Err(e) => return Err(format!("keyring: {e}")),
     };
-    let client_id = entry(GITHUB_APP_CLIENT_ID_ACCOUNT)?.get_password()
+    let client_id = entry(GITHUB_APP_CLIENT_ID_ACCOUNT)?
+        .get_password()
         .map_err(|e| format!("keyring: {e}"))?;
-    let expiry = entry(GITHUB_EXPIRY_ACCOUNT)?.get_password()
+    let expiry = entry(GITHUB_EXPIRY_ACCOUNT)?
+        .get_password()
         .map_err(|e| format!("keyring: {e}"))?
-        .parse::<u64>().map_err(|_| "invalid stored GitHub token expiry".to_string())?;
+        .parse::<u64>()
+        .map_err(|_| "invalid stored GitHub token expiry".to_string())?;
     Ok(Some((refresh, client_id, expiry)))
 }
 
 pub fn clear_app_session() -> Result<(), String> {
-    for account in [GITHUB_REFRESH_ACCOUNT, GITHUB_APP_CLIENT_ID_ACCOUNT, GITHUB_EXPIRY_ACCOUNT] {
+    for account in [
+        GITHUB_REFRESH_ACCOUNT,
+        GITHUB_APP_CLIENT_ID_ACCOUNT,
+        GITHUB_EXPIRY_ACCOUNT,
+    ] {
         match entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::error::Error::NoEntry) => {}
             Err(e) => return Err(format!("keyring: {e}")),
