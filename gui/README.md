@@ -218,3 +218,13 @@ ready for testing the read-only console and the dry-run bridge, not for automate
 2. Structured engine output (`apsis review --json`) or a small `apsisd`, plus SQLite history
    per head SHA and a structured backlog view (the repository check currently shows the
    engine's sweep text output).
+
+
+## GitHub App sign-in (device flow)
+
+The desktop Console can sign in with a GitHub App user authorization flow instead of a personal access token.
+To use it, create a GitHub App for your organization or account, enable **Device flow**, and configure the read-only repository permissions shown on the Console login screen (Metadata, Contents, Pull requests, Issues, Checks, Commit statuses and Actions metadata: read). Do not grant write or administration permissions for the read-only Console.
+
+Paste the App's **Client ID** (not its App ID and never its private key) into the GitHub App sign-in field. The Console opens GitHub's device authorization page, displays a one-time user code, and polls the authorization endpoint at GitHub's returned interval. The access token and rotating refresh token are stored in the OS keyring; the device code remains in Rust process memory and is never exposed to the webview. Expiring access tokens are refreshed automatically. The Console does not need or accept the App private key.
+
+Device flow must be enabled in the GitHub App registration before sign-in can work. Each Console installation can use its own App Client ID; the project does not ship a shared client ID.

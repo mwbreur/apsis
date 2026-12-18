@@ -13,6 +13,19 @@ export type CheckState =
   | 'skipped'
   | 'unknown';
 
+export interface DeviceAuthStartDto {
+  user_code: string;
+  verification_uri: string;
+  expires_in: number;
+  interval: number;
+}
+
+export interface DeviceAuthPollDto {
+  complete: boolean;
+  interval: number;
+  account: AccountDto | null;
+}
+
 export interface AccountDto {
   login: string;
   avatarUrl?: string;
@@ -153,6 +166,8 @@ export const api = {
   hasToken: () => invoke<boolean>('has_token'),
   whoami: () => invoke<AccountDto>('whoami'),
   saveToken: (token: string) => invoke<AccountDto>('save_token', { token }),
+  startGithubAppLogin: (clientId: string) => invoke<DeviceAuthStartDto>('start_github_app_login', { clientId }),
+  pollGithubAppLogin: () => invoke<DeviceAuthPollDto>('poll_github_app_login'),
   clearToken: () => invoke<void>('clear_token'),
   saveLlmApiKey: (key: string) => invoke<void>('save_llm_api_key', { key }),
   hasLlmApiKey: () => invoke<boolean>('has_llm_api_key'),
