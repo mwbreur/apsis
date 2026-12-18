@@ -105,6 +105,129 @@ fn is_verification_server_error(error: &str) -> bool {
     error.starts_with("GitHub API 5") || error.to_lowercase().contains("network error")
 }
 
+
+#[derive(Deserialize)]
+struct DeviceCodeResponse {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct DeviceAuthStartDto {
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+    interval: u64,
+}
+
+#[derive(Serialize)]
+struct DeviceAuthPollDto {
+    complete: bool,
+    interval: u64,
+    account: Option<AccountDto>,
+}
+
+#[tauri::command]
+async fn start_github_app_login(
+    state: State<'_, AppState>,
+    client_id: String,
+) -> Result<DeviceAuthStartDto, String> {
+    let client_id = client_id.trim().to_string();
+    if client_id.is_empty() || client_id.len() > 256 {
+        return Err("Enter a valid GitHub App client ID.".into());
+    }
+    let response = reqwest::Client::new()
+        .post("https://github.com/login/device/code")
+        .header("Accept", "application/json")
+        .form(&[("client_id", client_id.as_str()), ("scope", "offline_access")])
+        .send().await.map_err(|e| format!("Could not start GitHub authorization: {e}"))?
+        .error_for_status().map_err(|e| format!("Could not start GitHub authorization: {e}"))?
+        .json::<DeviceCodeResponse>().await
+        .map_err(|e| format!("GitHub device authorization response was invalid: {e}"))?;
+    let interval = response.interval.unwrap_or(5).max(5);
+    let expires_at = unix_now().saturating_add(response.expires_in);
+    *state.pending_device.lock().map_err(|_| "device login state unavailable".to_string())? =
+        Some(PendingDeviceAuth {
+            client_id,
+            device_code: response.device_code,
+            expires_at,
+            interval,
+        });
+    Ok(DeviceAuthStartDto {
+        user_code: response.user_code,
+        verification_uri: response.verification_uri,
+        expires_in: response.expires_in,
+        interval,
+    })
+}
+
+#[tauri::command]
+async fn poll_github_app_login(state: State<'_, AppState>) -> Result<DeviceAuthPollDto, String> {
+    let pending = state.pending_device.lock()
+        .map_err(|_| "device login state unavailable".to_string())?
+        .clone().ok_or_else(|| "No GitHub App login is pending.".to_string())?;
+    if unix_now() >= pending.expires_at {
+        *state.pending_device.lock().map_err(|_| "device login state unavailable".to_string())? = None;
+        return Err("GitHub device code expired. Start the login again.".into());
+    }
+
+    let response = reqwest::Client::new()
+        .post("https://github.com/login/oauth/access_token")
+        .header("Accept", "application/json")
+        .form(&[
+            ("client_id", pending.client_id.as_str()),
+            ("device_code", pending.device_code.as_str()),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ])
+        .send().await.map_err(|e| format!("GitHub authorization poll failed: {e}"))?
+        .error_for_status().map_err(|e| format!("GitHub authorization poll failed: {e}"))?
+        .json::<OAuthTokenResponse>().await
+        .map_err(|e| format!("GitHub authorization response was invalid: {e}"))?;
+
+    if let Some(error) = response.error {
+        if error == "authorization_pending" {
+            return Ok(DeviceAuthPollDto { complete: false, interval: pending.interval, account: None });
+        }
+        if error == "slow_down" {
+            let interval = pending.interval.saturating_add(5);
+            if let Ok(mut guard) = state.pending_device.lock() {
+                if let Some(current) = guard.as_mut() { current.interval = interval; }
+            }
+            return Ok(DeviceAuthPollDto { complete: false, interval, account: None });
+        }
+        if error == "access_denied" {
+            *state.pending_device.lock().map_err(|_| "device login state unavailable".to_string())? = None;
+            return Err("GitHub authorization was denied.".into());
+        }
+        if error == "expired_token" {
+            *state.pending_device.lock().map_err(|_| "device login state unavailable".to_string())? = None;
+            return Err("GitHub device code expired. Start the login again.".into());
+        }
+        return Err(response.error_description.unwrap_or(error));
+    }
+
+    let access = response.access_token.ok_or_else(|| "GitHub did not return an access token.".to_string())?;
+    let refresh = response.refresh_token.ok_or_else(|| "GitHub did not return a refresh token; ensure offline_access is enabled.".to_string())?;
+    let expires_at = unix_now().saturating_add(response.expires_in.unwrap_or(28_800));
+    auth::save_token(&access)?;
+    auth::save_app_session(&refresh, &pending.client_id, expires_at)?;
+    state.set_token(Some(access.clone()));
+    *state.pending_device.lock().map_err(|_| "device login state unavailable".to_string())? = None;
+
+    match Api::from_token(access).whoami().await {
+        Ok(account) => Ok(DeviceAuthPollDto { complete: true, interval: pending.interval, account: Some(account) }),
+        Err(err) => {
+            let _ = auth::clear_token();
+            let _ = auth::clear_app_session();
+            state.set_token(None);
+            Err(err)
+        }
+    }
+}
+
 #[tauri::command]
 async fn save_token(state: State<'_, AppState>, token: String) -> Result<AccountDto, String> {
     let token = token.trim().to_string();
@@ -291,6 +414,8 @@ pub fn run() {
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             save_token,
+            start_github_app_login,
+            poll_github_app_login,
             whoami,
             has_token,
             clear_token,
