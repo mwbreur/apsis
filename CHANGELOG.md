@@ -2,6 +2,15 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.6
+
+### Fixed
+
+- Preserve `core.autocrlf` when applying patches, fixing `/bot fix` on Windows CRLF
+  checkouts ([#7](https://github.com/mwbreur/apsis/issues/7)).
+- Make Windows test fixtures explicit LF and skip symlink tests when the OS denies
+  symlink creation, so the Windows suite is green ([#8](https://github.com/mwbreur/apsis/issues/8)).
+
 ## 0.0.5
 
 ### Added
