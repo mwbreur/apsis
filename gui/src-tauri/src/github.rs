@@ -211,22 +211,109 @@ impl Api {
         format!("{API}{path}")
     }
 
+    async fn graphql_response(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<reqwest::Response, String> {
+        let mut last_error = None;
+        for attempt in 0..3 {
+            let result = self
+                .client
+                .post(format!("{API}/graphql"))
+                .bearer_auth(&self.token)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .json(&serde_json::json!({ "query": query, "variables": variables }))
+                .send()
+                .await;
+
+            match result {
+                Ok(response) => {
+                    let status = response.status();
+                    if status.is_success() {
+                        return Ok(response);
+                    }
+                    let text = response.text().await.unwrap_or_default();
+                    let error = public_error(status.as_u16(), &text);
+                    if is_retryable_status(status.as_u16()) && attempt + 1 < 3 {
+                        last_error = Some(error);
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            250 * (attempt + 1) as u64,
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(error);
+                }
+                Err(err) => {
+                    last_error = Some(format!("network error: {err}"));
+                    if attempt + 1 < 3 {
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            250 * (attempt + 1) as u64,
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(last_error.unwrap());
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| "network error".to_string()))
+    }
+
+    async fn rest_response(&self, path: &str) -> Result<reqwest::Response, String> {
+        let mut last_error = None;
+        for attempt in 0..3 {
+            let result = self
+                .client
+                .get(self.url(path))
+                .bearer_auth(&self.token)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .send()
+                .await;
+
+            match result {
+                Ok(response) => {
+                    let status = response.status();
+                    if status.is_success() {
+                        return Ok(response);
+                    }
+                    let text = response.text().await.unwrap_or_default();
+                    let error = public_error(status.as_u16(), &text);
+                    if is_retryable_status(status.as_u16()) && attempt + 1 < 3 {
+                        last_error = Some(error);
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            250 * (attempt + 1) as u64,
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(error);
+                }
+                Err(err) => {
+                    last_error = Some(format!("network error: {err}"));
+                    if attempt + 1 < 3 {
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            250 * (attempt + 1) as u64,
+                        ))
+                        .await;
+                        continue;
+                    }
+                    return Err(last_error.unwrap());
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| "network error".to_string()))
+    }
+
     async fn gql<T: DeserializeOwned + Send + 'static>(
         &self,
         query: &str,
         variables: serde_json::Value,
     ) -> Result<T, String> {
-        let response = self
-            .client
-            .post(format!("{API}/graphql"))
-            .bearer_auth(&self.token)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .json(&serde_json::json!({ "query": query, "variables": variables }))
-            .send()
-            .await
-            .map_err(|e| format!("network error: {e}"))?;
-
+        let response = self.graphql_response(query, variables).await?;
         let status = response.status();
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
@@ -265,16 +352,7 @@ impl Api {
     }
 
     async fn rest<T: DeserializeOwned + Send + 'static>(&self, path: &str) -> Result<T, String> {
-        let response = self
-            .client
-            .get(self.url(path))
-            .bearer_auth(&self.token)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .send()
-            .await
-            .map_err(|e| format!("network error: {e}"))?;
-
+        let response = self.rest_response(path).await?;
         let status = response.status();
         if !status.is_success() {
             let text = response.text().await.unwrap_or_default();
@@ -542,6 +620,22 @@ impl Api {
         name: &str,
         number: u64,
     ) -> Result<PrDetailDto, String> {
+        match self.get_pr_graphql(owner, name, number).await {
+            Ok(pr) => Ok(pr),
+            // GitHub has intermittently returned 500 for the detail query while
+            // the REST endpoint works. Retry above already handled transient
+            // failures; fall back once if the detail query is still failing.
+            Err(err) if is_server_error(&err) => self.get_pr_rest(owner, name, number).await,
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn get_pr_graphql(
+        &self,
+        owner: &str,
+        name: &str,
+        number: u64,
+    ) -> Result<PrDetailDto, String> {
         #[derive(Deserialize)]
         struct Response {
             repository: Repo,
@@ -747,6 +841,128 @@ impl Api {
         })
     }
 
+    async fn get_pr_rest(
+        &self,
+        owner: &str,
+        name: &str,
+        number: u64,
+    ) -> Result<PrDetailDto, String> {
+        #[derive(Deserialize)]
+        struct Pull {
+            title: String,
+            body: Option<String>,
+            draft: bool,
+            mergeable: Option<bool>,
+            mergeable_state: Option<String>,
+            additions: u64,
+            deletions: u64,
+            changed_files: u64,
+            html_url: String,
+            created_at: String,
+            updated_at: String,
+            user: User,
+            labels: Vec<Label>,
+            head: Head,
+            base: Ref,
+        }
+
+        #[derive(Deserialize)]
+        struct User {
+            login: String,
+        }
+
+        #[derive(Deserialize)]
+        struct Label {
+            name: String,
+            color: String,
+        }
+
+        #[derive(Deserialize)]
+        struct Ref {
+            r#ref: String,
+        }
+
+        #[derive(Deserialize)]
+        struct Head {
+            r#ref: String,
+            sha: String,
+        }
+
+        let pr: Pull = self
+            .rest(&format!(
+                "/repos/{}/pulls/{number}",
+                owner_repo(owner, name)
+            ))
+            .await?;
+
+        let mut runs: Vec<CheckRunDto> = Vec::new();
+        let mut saw_check_runs = false;
+        let mut saw_statuses = false;
+
+        if !pr.head.sha.is_empty() {
+            if let Ok(check_runs) = self.check_runs(owner, name, &pr.head.sha).await {
+                if !check_runs.is_empty() {
+                    saw_check_runs = true;
+                    runs.extend(check_runs);
+                }
+            }
+            if let Ok(statuses) = self.commit_status(owner, name, &pr.head.sha).await {
+                if !statuses.is_empty() {
+                    saw_statuses = true;
+                    runs.extend(statuses);
+                }
+            }
+        }
+
+        let checks = if runs.is_empty() {
+            CheckSummaryDto {
+                state: CheckState::Unknown,
+                total: 0,
+                succeeded: 0,
+                failed: 0,
+                pending: 0,
+                source: "unavailable".into(),
+            }
+        } else {
+            let source = match (saw_check_runs, saw_statuses) {
+                (true, true) => "check-runs + commit-status",
+                (true, false) => "check-runs",
+                (false, true) => "commit-status",
+                (false, false) => "unavailable",
+            };
+            summarize(&runs, CheckState::Unknown, source)
+        };
+
+        Ok(PrDetailDto {
+            number,
+            title: pr.title,
+            body: pr.body,
+            author: pr.user.login,
+            draft: pr.draft,
+            mergeable: pr.mergeable,
+            mergeable_state: pr.mergeable_state,
+            additions: pr.additions,
+            deletions: pr.deletions,
+            changed_files: pr.changed_files,
+            url: pr.html_url,
+            created_at: pr.created_at,
+            updated_at: pr.updated_at,
+            labels: pr
+                .labels
+                .into_iter()
+                .map(|label| LabelDto {
+                    name: label.name,
+                    color: label.color,
+                })
+                .collect(),
+            head_ref: pr.head.r#ref,
+            base_ref: pr.base.r#ref,
+            head_sha: pr.head.sha,
+            checks,
+            check_runs: runs,
+        })
+    }
+
     async fn check_runs(
         &self,
         owner: &str,
@@ -820,6 +1036,14 @@ impl Api {
             })
             .collect())
     }
+}
+
+fn is_retryable_status(status: u16) -> bool {
+    matches!(status, 500 | 502 | 503 | 504)
+}
+
+fn is_server_error(message: &str) -> bool {
+    message.starts_with("GitHub API 5")
 }
 
 fn owner_repo(owner: &str, repo: &str) -> String {
@@ -938,5 +1162,23 @@ mod tests {
         let summary = summarize(&runs, CheckState::Success, "check-runs");
         assert_eq!(summary.state, CheckState::Pending);
         assert_eq!(summary.pending, 1);
+    }
+
+    #[test]
+    fn classifies_retryable_server_statuses() {
+        assert!(is_retryable_status(500));
+        assert!(is_retryable_status(502));
+        assert!(is_retryable_status(503));
+        assert!(is_retryable_status(504));
+        assert!(!is_retryable_status(403));
+        assert!(!is_retryable_status(404));
+    }
+
+    #[test]
+    fn detects_server_errors_for_detail_fallback() {
+        assert!(is_server_error("GitHub API 500: server busy"));
+        assert!(is_server_error("GitHub API 502: bad gateway"));
+        assert!(!is_server_error("GitHub API 404: not found"));
+        assert!(!is_server_error("network error: timed out"));
     }
 }

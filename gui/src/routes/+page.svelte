@@ -51,7 +51,7 @@
         {/if}
         <span class="login">{app.account.login}</span>
         {#if app.demo}<span class="badge demo">demo</span>{/if}
-        <button class="ghost small" onclick={() => app.openSettings()}>AI settings</button>
+        <button class="ghost small" onclick={() => void app.openSettings()}>Settings</button>
         <button class="ghost" onclick={() => void app.logout()}>Sign out</button>
       {:else}
         <span class="muted">Not signed in</span>
@@ -70,6 +70,14 @@
     <main class="center">
       <section class="card login">
         <h1>Connect GitHub</h1>
+        {#if app.authError}
+          <div class="banner warning">
+            <span>{app.authError}</span>
+            {#if app.githubSaved}
+              <button onclick={() => void app.openSettings()}>Update token</button>
+            {/if}
+          </div>
+        {/if}
         <p class="muted">
           Apsis Console reads repository and pull-request metadata, plus CI check results.
           It does not post comments, labels, statuses, or commits. The token is stored in
@@ -93,6 +101,9 @@
         <button class="primary" disabled={!token || app.busy} onclick={() => void app.connect(token)}>
           {app.busy ? 'Connecting…' : 'Connect and load repositories'}
         </button>
+        <div class="settings-actions">
+          <button class="ghost small" onclick={() => void app.openSettings()}>Settings</button>
+        </div>
 
         <ul class="fine">
           <li><strong>Repository access</strong>: select the repositories you want to read.</li>
@@ -419,19 +430,50 @@
 
   {#if app.settingsOpen}
     <div class="modal-backdrop" role="presentation">
-      <div class="modal" role="dialog" aria-modal="true" aria-label="AI settings">
+      <div class="modal" role="dialog" aria-modal="true" aria-label="Settings">
         <div class="modal-head">
           <div>
             <p class="modal-eyebrow">Global</p>
-            <h2>AI settings</h2>
+            <h2>Settings</h2>
           </div>
-          <button class="icon-button" onclick={() => app.closeSettings()} aria-label="Close AI settings">×</button>
+          <button class="icon-button" onclick={() => app.closeSettings()} aria-label="Close settings">×</button>
         </div>
 
         <p class="muted small">
-          These settings apply to every dry run, repository check and connection test. The API key
-          stays in the OS keyring; non-secret values are stored locally in this app.
+          GitHub tokens and AI settings apply to every dry run, repository check and connection
+          test. Tokens stay in the OS keyring; non-secret values are stored locally in this app.
         </p>
+
+        <section class="block github-settings">
+          <div class="block-head">
+            <h3>GitHub access</h3>
+            <span class="muted small">
+              {app.githubSaved ? 'Saved in Windows Credential Manager' : 'No token saved'}
+            </span>
+          </div>
+          <label class="field wide">
+            <span>Fine-grained personal access token</span>
+            <input
+              bind:value={app.githubToken}
+              type="password"
+              autocomplete="new-password"
+              spellcheck="false"
+              placeholder={app.githubSaved ? 'Saved — leave blank to keep' : 'Paste a token'}
+            />
+          </label>
+          <div class="settings-actions">
+            <button class="small" disabled={app.githubSaving} onclick={() => void app.saveGitHubToken()}>
+              {app.githubSaving ? 'Saving…' : 'Save token'}
+            </button>
+            {#if app.githubSaved}
+              <button class="small" onclick={() => void app.clearGitHubToken()}>Remove saved token</button>
+            {/if}
+          </div>
+          <p class="muted small">
+            Leave the token blank to keep the saved token. Saving a new one replaces the old one.
+            The token never reaches the webview.
+          </p>
+        </section>
 
         <div class="modal-grid">
           <label class="field wide">
@@ -992,6 +1034,21 @@
     background: var(--bad-soft);
     border-color: color-mix(in srgb, var(--bad) 40%, transparent);
     color: var(--bad);
+  }
+
+  .banner.warning {
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+    color: var(--warn);
+  }
+
+  .github-settings {
+    margin-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .github-settings .field {
+    margin: 8px 0 0;
   }
 
   .empty {

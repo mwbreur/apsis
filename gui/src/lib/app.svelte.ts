@@ -164,6 +164,18 @@ interface LiveUi {
   setElapsed: (value: number) => void;
 }
 
+function isAuthFailure(message: string): boolean {
+  const lower = message.toLowerCase();
+  if (lower.includes('rate limit')) return false;
+  return (
+    lower.includes('401') ||
+    lower.includes('not signed in') ||
+    lower.includes('rejected') ||
+    lower.includes('forbidden') ||
+    (lower.includes('403') && !lower.includes('rate limit'))
+  );
+}
+
 class AppState {
   account = $state<AccountDto | null>(null);
   repos = $state<RepoDto[]>([]);
@@ -187,6 +199,10 @@ class AppState {
   llmSettingsSaved = $state(false);
   settingsError = $state<string | null>(null);
   settingsOpen = $state(false);
+  githubSaved = $state(false);
+  githubToken = $state('');
+  githubSaving = $state(false);
+  authError = $state<string | null>(null);
   dryRunRunning = $state(false);
   dryRunOutput = $state<RunOutputDto | null>(null);
   dryRunError = $state<string | null>(null);
@@ -221,85 +237,124 @@ class AppState {
   }
 
   async init(): Promise<void> {
-    this.error = null;
-    this.llmSettings = loadLlmSettings();
-    if (isTauri()) {
+      this.error = null;
+      this.authError = null;
+      this.llmSettings = loadLlmSettings();
+      if (isTauri()) {
+        try {
+          this.llmApiKeySaved = await api.hasLlmApiKey();
+        } catch {
+          this.llmApiKeySaved = false;
+        }
+      }
+
+      if (!isTauri()) {
+        this.demo = true;
+        this.account = { login: 'demo' };
+        this.repos = [
+          {
+            nameWithOwner: 'mwbreur/apsis',
+            name: 'apsis',
+            private: false,
+            stars: 12,
+            updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
+            defaultBranch: 'main',
+            description: 'Apsis Console demo: Apsis pre-reviews GitHub pull requests.',
+          },
+          {
+            nameWithOwner: 'mwbreur/ValkyrieSSH',
+            name: 'ValkyrieSSH',
+            private: false,
+            stars: 340,
+            updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
+            defaultBranch: 'main',
+            description: 'SSH client and server manager with a Tauri GUI.'
+          },
+          {
+            nameWithOwner: 'mwbreur/omnyssh',
+            name: 'omnyssh',
+            private: false,
+            stars: 210,
+            updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
+            defaultBranch: 'main',
+            description: 'Upstream SSH client (Apache-2.0).'
+          }
+        ];
+        await this.selectRepo('mwbreur/apsis');
+        return;
+      }
+
+      let saved = false;
       try {
-        this.llmApiKeySaved = await api.hasLlmApiKey();
-      } catch {
-        this.llmApiKeySaved = false;
+        saved = await api.hasToken();
+      } catch (err) {
+        this.authError = `Could not read the saved GitHub token: ${errorMessage(err)}`;
+        return;
       }
-    }
+      this.githubSaved = saved;
+      if (!saved) return;
 
-    if (!isTauri()) {
-      this.demo = true;
-      this.account = { login: 'demo' };
-      this.repos = [
-        {
-          nameWithOwner: 'mwbreur/apsis',
-          name: 'apsis',
-          private: false,
-          stars: 12,
-          updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
-          defaultBranch: 'main',
-          description: 'Apsis Console demo: Apsis pre-reviews GitHub pull requests.',
-        },
-        {
-          nameWithOwner: 'mwbreur/ValkyrieSSH',
-          name: 'ValkyrieSSH',
-          private: false,
-          stars: 340,
-          updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
-          defaultBranch: 'main',
-          description: 'SSH client and server manager with a Tauri GUI.'
-        },
-        {
-          nameWithOwner: 'mwbreur/omnyssh',
-          name: 'omnyssh',
-          private: false,
-          stars: 210,
-          updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 60 * 5).toISOString(),
-          defaultBranch: 'main',
-          description: 'Upstream SSH client (Apache-2.0).'
+      let account: AccountDto | null = null;
+      try {
+        account = await api.whoami();
+      } catch (err) {
+        const message = errorMessage(err);
+        if (isAuthFailure(message)) {
+          this.authError =
+            'The saved GitHub token was rejected or lacks permission. Update it in Settings.';
+          return;
         }
-      ];
-      await this.selectRepo('mwbreur/apsis');
-      return;
-    }
+        this.authError = `GitHub profile request failed: ${message}`;
+        try {
+          this.repos = await api.repos();
+        } catch (reposErr) {
+          this.authError = `GitHub is temporarily unavailable: ${errorMessage(reposErr)}. Your saved token is intact; retry.`;
+          return;
+        }
+        this.account = { login: 'GitHub', avatarUrl: '' };
+        if (this.repos[0]) await this.selectRepo(this.repos[0].nameWithOwner);
+        return;
+      }
 
-    try {
-      if (await api.hasToken()) {
-        this.account = await api.whoami();
+      this.account = account;
+      try {
         this.repos = await api.repos();
-        if (this.repos[0]) {
-          await this.selectRepo(this.repos[0].nameWithOwner);
+        if (this.repos[0]) await this.selectRepo(this.repos[0].nameWithOwner);
+      } catch (err) {
+        this.error = errorMessage(err);
+      }
+    }
+
+    async connect(token: string): Promise<void> {
+      this.busy = true;
+      this.error = null;
+      this.authError = null;
+      try {
+        this.account = await api.saveToken(token);
+        this.githubSaved = true;
+        try {
+          this.repos = await api.repos();
+          this.demo = false;
+          if (this.repos[0]) {
+            await this.selectRepo(this.repos[0].nameWithOwner);
+          }
+        } catch (err) {
+          this.error = errorMessage(err);
         }
+      } catch (err) {
+            this.account = null;
+            this.githubSaved = await api.hasToken().catch(() => false);
+            this.authError = this.githubSaved
+              ? `${errorMessage(err)} Your saved token will be retried on the next start.`
+              : errorMessage(err);
+            this.error = errorMessage(err);
+          } finally {
+        this.busy = false;
       }
-    } catch (err) {
-      this.error = errorMessage(err);
     }
-  }
 
-  async connect(token: string): Promise<void> {
-    this.busy = true;
-    this.error = null;
-    try {
-      this.account = await api.saveToken(token);
-      this.repos = await api.repos();
-      this.demo = false;
-      if (this.repos[0]) {
-        await this.selectRepo(this.repos[0].nameWithOwner);
-      }
-    } catch (err) {
-      this.account = null;
-      this.error = errorMessage(err);
-    } finally {
-      this.busy = false;
-    }
-  }
-
-  async selectRepo(repo: string): Promise<void> {
-    this.selectedRepo = repo;
+      async selectRepo(repo: string): Promise<void> {
+        this.selectedRepo = repo;
     this.prs = [];
     this.selectedNumber = null;
     this.detail = null;
@@ -346,13 +401,73 @@ class AppState {
     }
   }
 
-  openSettings(): void {
-    this.settingsOpen = true;
-  }
+  async openSettings(): Promise<void> {
+      this.settingsOpen = true;
+      this.settingsError = null;
+      if (!isTauri()) return;
+      try {
+        this.githubSaved = await api.hasToken();
+      } catch (err) {
+        this.settingsError = `Could not read token status: ${errorMessage(err)}`;
+      }
+    }
 
-  closeSettings(): void {
-    this.settingsOpen = false;
-  }
+    closeSettings(): void {
+      this.settingsOpen = false;
+    }
+
+    async saveGitHubToken(): Promise<void> {
+      this.settingsError = null;
+      const token = this.githubToken.trim();
+      if (!token) {
+        this.settingsError = 'Paste a GitHub token.';
+        return;
+      }
+      this.githubSaving = true;
+      try {
+        await api.saveToken(token);
+        this.githubToken = '';
+        this.githubSaved = true;
+        await this.init();
+        if (this.account) {
+          this.settingsOpen = false;
+          this.settingsError = null;
+        } else {
+          this.settingsError = this.authError ?? 'GitHub token saved, but it could not be loaded.';
+        }
+      } catch (err) {
+        this.settingsError = errorMessage(err);
+        try {
+          this.githubSaved = await api.hasToken();
+        } catch {
+          this.githubSaved = false;
+        }
+      } finally {
+        this.githubSaving = false;
+      }
+    }
+
+    async clearGitHubToken(): Promise<void> {
+      this.githubSaving = true;
+      this.settingsError = null;
+      try {
+        await api.clearToken();
+        this.account = null;
+        this.repos = [];
+        this.selectedRepo = null;
+        this.prs = [];
+        this.selectedNumber = null;
+        this.detail = null;
+        this.githubToken = '';
+        this.githubSaved = false;
+        this.authError = 'Signed out. Enter a GitHub token to continue.';
+        this.settingsOpen = false;
+      } catch (err) {
+        this.settingsError = errorMessage(err);
+      } finally {
+        this.githubSaving = false;
+      }
+    }
 
   saveLlmSettings(): void {
     persistLlmSettings(this.llmSettings);

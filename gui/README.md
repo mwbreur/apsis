@@ -120,9 +120,15 @@ argv and never the webview. `--dry-run` makes the engine log writes instead of p
 - This is still read-only from the app's perspective: the app has no write commands. The
   engine is the only writer and only runs when you press "Run dry run" with `--dry-run`.
 
-### LLM settings in the UI
+### Settings in the UI
 
-**AI settings** in the header is global and applies to every dry run, repository check and
+**Settings** in the header covers GitHub access and AI settings. GitHub access saves,
+replaces, or removes the token in Windows Credential Manager under
+`apsis-console` / `github`; leave the token blank to keep the saved token, or use
+**Remove saved token**. A token saved under the older `orbit-console` service is also
+read once and migrated when you sign in again.
+
+**AI settings** is global and applies to every dry run, repository check and
 connection test. It is no longer per-PR:
 
 

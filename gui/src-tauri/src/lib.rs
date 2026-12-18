@@ -45,6 +45,10 @@ fn api_from_state(state: &AppState) -> Result<Api, String> {
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())
 }
 
+fn is_verification_server_error(error: &str) -> bool {
+    error.starts_with("GitHub API 5") || error.to_lowercase().contains("network error")
+}
+
 #[tauri::command]
 async fn save_token(state: State<'_, AppState>, token: String) -> Result<AccountDto, String> {
     let token = token.trim().to_string();
@@ -59,6 +63,12 @@ async fn save_token(state: State<'_, AppState>, token: String) -> Result<Account
     match Api::from_token(token.clone()).whoami().await {
         Ok(account) => Ok(account),
         Err(err) => {
+            if is_verification_server_error(&err) {
+                // A 5xx or network failure is not evidence that the token is
+                // bad. Keep it so the next start can retry instead of forcing
+                // the user to paste it again.
+                return Err(format!("{err} Your token was saved; retry."));
+            }
             // Don't leave an unusable token in the keychain or memory.
             let _ = github::clear_token();
             state.set_token(None);
@@ -240,4 +250,21 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("failed to run app");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_verification_server_error;
+
+    #[test]
+    fn keeps_tokens_when_github_is_unavailable() {
+        assert!(is_verification_server_error("GitHub API 500: server busy"));
+        assert!(is_verification_server_error("network error: timed out"));
+        assert!(!is_verification_server_error(
+            "GitHub rejected the token (401): bad token"
+        ));
+        assert!(!is_verification_server_error(
+            "GitHub forbidden the request (403): denied"
+        ));
+    }
 }

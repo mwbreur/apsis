@@ -1,6 +1,6 @@
 [package]
 name = "apsis-console"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2021"
 
 [lib]
@@ -22,7 +22,9 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-keyring = "3"
+keyring = { version = "3", features = ["windows-native"] }
+# Without windows-native, keyring uses its in-memory mock and tokens do not
+# survive restarts.
 tokio = { version = "1", features = ["process", "time"] }
 opener = "0.9.0"
 

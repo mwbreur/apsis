@@ -2,6 +2,21 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.7
+
+### Fixed
+
+- Persist the GitHub token in Windows Credential Manager. The keyring backend was
+  missing its Windows feature, so keyring fell back to an in-memory store and the
+  token disappeared on every restart. The app now reads and writes the real OS
+  credential store.
+- Add **Settings → GitHub access** to save, replace, or remove the token without
+  using the login screen. Startup now distinguishes a rejected token from a GitHub
+  outage and keeps a saved token when GitHub returns a server error.
+- Retry transient GitHub HTTP 5xx failures and fall back to the REST pull endpoint
+  when the GraphQL detail query returns 500, so PR details load when GraphQL is
+  briefly unavailable.
+
 ## 0.0.6
 
 ### Fixed
