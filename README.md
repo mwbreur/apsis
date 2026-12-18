@@ -79,7 +79,13 @@ autofix:
   `/bot fix` can explicitly request a commit.
 - `commit` applies supported lint and formatter patches with `APSIS_PUSH_TOKEN`. It falls back to
   suggestions when the branch cannot be updated. Set `update_branch: false` to keep branch
-  synchronization manual. Model findings remain review feedback for the author.
+  synchronization manual.
+- `/bot fix` can also ask the configured model for a fix of the model findings in the same commit.
+  The model returns a zero-context diff; Apsis parses it, rejects any hunk that touches a line the
+  PR did not add, and only then commits/pushes. If no safe patch exists, the findings stay as
+  review feedback. Set `autofix.llm_fix: true` to run this automatically in commit mode (off by
+  default because it costs an extra model call). In `comment` mode nothing is committed, even by
+  `/bot fix`; use `suggest`/`commit` or push the suggestions manually.
 
 Set `comments.tag_author: true` to mention the PR author in the summary comment.
 

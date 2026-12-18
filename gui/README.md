@@ -95,7 +95,7 @@ runs and their source.
 - Demo UI: 3 repositories, 4 PRs for `apsis`, 2 for `ValkyrieSSH`; selecting a PR
   renders the detail panel (header, metadata, checks, runs, description, labels)
 - Demo dry run: the panel shows the engine output without invoking it; real mode invokes the engine
-- 1400×1000 layout: 282px repo rail + 728px PR list + 390px detail, no overlap
+- 1400×1000 layout: 238px repo rail + fluid PR list + 360px detail, no overlap
   (the detail pane is hidden below 1100px by design)
 
 ## Dry run (engine bridge)
@@ -122,7 +122,9 @@ argv and never the webview. `--dry-run` makes the engine log writes instead of p
 
 ### LLM settings in the UI
 
-The **LLM server** panel above Dry run overrides the engine's model settings for a dry run:
+**AI settings** in the header is global and applies to every dry run, repository check and
+connection test. It is no longer per-PR:
+
 
 - **Server URL** — OpenAI-compatible endpoint (for example `http://localhost:8000/v1`).
 - **Provider** — leave blank to use the repository's `.github/prereview.yml` (or the engine's
@@ -140,6 +142,21 @@ localStorage so they persist between launches. The engine receives non-secret se
 `APSIS_LLM_API_KEY` (and `ANTHROPIC_API_KEY` for Anthropic) for the child process. Blank
 fields do not override the repo config. The engine still runs with `--dry-run`, so no
 comments, labels, statuses, or commits are written.
+
+### Fixing PRs
+
+The console remains read-only. Actual fixes are applied by the engine when it has a push token
+and a checkout:
+
+- `/bot fix` in a PR (author/maintainer) asks for deterministic lint fixes and, when a model is
+  configured, model-generated fixes in the same commit.
+- `autofix.llm_fix: true` in the repository config enables automatic model fixes in commit mode.
+- The model patch is parsed and filtered to lines the PR added before `git apply`; a patch that
+  touches pre-existing code is rejected and the findings stay as review feedback.
+
+Set `APSIS_PUSH_TOKEN` to a GitHub App/fine-grained token with contents + pull-requests write
+(for fork PRs, the fork must allow maintainer edits). In comment-only repositories `/bot fix`
+does not commit; it reports that the repo is comment-only.
 
 ### LLM connection test and repository check
 

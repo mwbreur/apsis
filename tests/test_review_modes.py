@@ -146,6 +146,98 @@ def test_suggest_mode_does_not_update_a_behind_branch(monkeypatch, tmp_path):
     update.assert_not_called()
 
 
+def test_bot_fix_uses_an_llm_patch_when_one_is_produced(monkeypatch, tmp_path):
+    gh, analysis = _pr("""autofix:
+  mode: commit
+llm:
+  provider: hermes
+checks:
+  llm_review:
+    only_when_clean: false
+""")
+    monkeypatch.setenv("PRBOT_PUSH_TOKEN", "fixture")
+
+    class FixReviewer(_Reviewer):
+        def complete_json(self, model, system, user, schema, max_tokens):
+            if "patch" in schema["properties"]:
+                patch_text = "\n".join([
+                    "diff --git a/src/stats.py b/src/stats.py",
+                    "--- a/src/stats.py",
+                    "+++ b/src/stats.py",
+                    "@@ -5,1 +5,3 @@",
+                    "-    return sum(values) / len(values)",
+                    "+    if not values:",
+                    "+        return 0",
+                    "+    return sum(values) / len(values)",
+                ])
+                return {"patch": patch_text, "fixed_ids": ["f1"]}
+            return super().complete_json(model, system, user, schema, max_tokens)
+
+    monkeypatch.setattr(llm, "make_provider", lambda cfg: FixReviewer())
+    checkout = Mock()
+    checkout.current_ref.return_value = "main"
+    checkout.git.return_value = Mock(code=0, out="")
+    checkout.has_credentials.return_value = False
+    checkout.untracked.return_value = set()
+    checkout.checkout_pr.return_value = True
+    checkout.apply.return_value = True
+    checkout.commit_and_push.return_value = True
+    monkeypatch.setattr(fixer, "Workspace", Mock(return_value=checkout))
+
+    result = review_pr(gh, REPO, 1, analysis=analysis, workspace=str(tmp_path), force_fix=True)
+
+    assert result["pushed"] is True
+    applied = checkout.apply.call_args.args[0]
+    assert "-import math" in applied
+    assert "+    if not values:" in applied
+    assert _inline(gh) == []
+
+
+def test_commit_mode_automatically_fixes_model_findings_when_llm_fix_enabled(monkeypatch, tmp_path):
+    gh, analysis = _pr("""autofix:
+  mode: commit
+  llm_fix: true
+llm:
+  provider: hermes
+checks:
+  llm_review:
+    only_when_clean: false
+""")
+    monkeypatch.setenv("PRBOT_PUSH_TOKEN", "fixture")
+
+    class FixReviewer(_Reviewer):
+        def complete_json(self, model, system, user, schema, max_tokens):
+            if "patch" in schema["properties"]:
+                patch_text = "\n".join([
+                    "diff --git a/src/stats.py b/src/stats.py",
+                    "--- a/src/stats.py",
+                    "+++ b/src/stats.py",
+                    "@@ -5,1 +5,3 @@",
+                    "-    return sum(values) / len(values)",
+                    "+    if not values:",
+                    "+        return 0",
+                    "+    return sum(values) / len(values)",
+                ])
+                return {"patch": patch_text, "fixed_ids": ["f1"]}
+            return super().complete_json(model, system, user, schema, max_tokens)
+
+    monkeypatch.setattr(llm, "make_provider", lambda cfg: FixReviewer())
+    checkout = Mock()
+    checkout.current_ref.return_value = "main"
+    checkout.git.return_value = Mock(code=0, out="")
+    checkout.has_credentials.return_value = False
+    checkout.untracked.return_value = set()
+    checkout.checkout_pr.return_value = True
+    checkout.apply.return_value = True
+    checkout.commit_and_push.return_value = True
+    monkeypatch.setattr(fixer, "Workspace", Mock(return_value=checkout))
+
+    result = review_pr(gh, REPO, 1, analysis=analysis, workspace=str(tmp_path))
+
+    assert result["pushed"] is True
+    assert "+    if not values:" in checkout.apply.call_args.args[0]
+
+
 def test_commit_mode_passes_only_the_deterministic_lint_patch_to_the_fixer(monkeypatch, tmp_path):
     gh, analysis = _pr("autofix:\n  mode: commit\nllm:\n  provider: none\n")
     monkeypatch.setenv("PRBOT_PUSH_TOKEN", "fixture")

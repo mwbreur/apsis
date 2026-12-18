@@ -132,19 +132,29 @@ def installed_version(binary: str) -> str | None:
 _LOC = re.compile(r"^(?P<path>[^\s:][^:]*):(?P<line>\d+)(?::\d+)?:?\s*(?P<msg>.*)$")
 
 
+def _normalise_path(path: str) -> str:
+    return path.replace("\\", "/")
+
+
 def parse_locations(output: str, files: list[str], ws: str | None = None) -> list[Issue]:
     """Generic `path:line[:col]: message` parser, keeping only files in the PR."""
-    wanted = set(files)
+    wanted = {_normalise_path(path) for path in files}
     issues: list[Issue] = []
     for raw in output.splitlines():
         m = _LOC.match(raw.strip())
         if not m:
             continue
-        path = m.group("path")
+        path = _normalise_path(m.group("path"))
         if path.startswith("./"):
             path = path[2:]
-        elif ws and os.path.isabs(path):
-            path = os.path.relpath(path, ws)
+        elif ws:
+            root = _normalise_path(ws).rstrip("/")
+            if path == root:
+                path = ""
+            elif path.startswith(root + "/"):
+                path = path[len(root) + 1:]
+            elif os.path.isabs(path):
+                path = os.path.relpath(path, ws).replace("\\", "/")
         if path in wanted:
             issues.append((path, int(m.group("line")), m.group("msg").strip()))
     return issues

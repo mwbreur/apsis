@@ -159,6 +159,7 @@ async fn test_llm_connection(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn sweep(
     state: State<'_, AppState>,
     repo: String,
@@ -187,6 +188,7 @@ async fn sweep(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn dry_run(
     state: State<'_, AppState>,
     repo: String,

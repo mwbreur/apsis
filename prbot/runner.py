@@ -246,7 +246,23 @@ def _review_once(gh, repo, number, *, workspace, shared, force, include_drafts, 
     fix_mode = autofix_mode(cfg)
     if fix_mode != "comment" and (fix_mode == "commit" or force_fix) and can_push(ctx):
         _check_concurrent(gh, pr, loaded, last_try)
-    fix = apply_fixes(ctx, findings, state, force_commit=force_fix)
+    llm_patch = None
+    llm_fixed: list[Finding] = []
+    if (force_fix or cfg["autofix"].get("llm_fix")) and fix_mode != "comment"             and can_push(ctx) and not ctx.gh.dry_run and ctx.workspace:
+        provider = llm.make_provider(cfg)
+        if provider is not None and cfg.check_enabled("llm_review") and "llm_review" not in ignored:
+            # The full review runs after fixes; get the model's current findings first so
+            # /bot fix can address them in the same commit instead of only posting them.
+            _, preliminary, done = _model_review(ctx, True, state, cfg.check("llm_review"), fresh=False)
+            if done:
+                try:
+                    generated = llm.generate_fix(provider, cfg, pr, preliminary, ctx.workspace)
+                except Exception:
+                    log.exception("LLM fix generation failed; falling back to deterministic fixes")
+                    generated = None
+                if generated is not None:
+                    llm_patch, llm_fixed = generated
+    fix = apply_fixes(ctx, findings, state, force_commit=force_fix, llm_patch=llm_patch, llm_fixed=llm_fixed)
     ctx.notes.extend(fix.notes)
     if force_fix and fix_mode == "comment":
         ctx.notes.append("This repository uses comment-only mode. Push your fixes to the PR branch.")

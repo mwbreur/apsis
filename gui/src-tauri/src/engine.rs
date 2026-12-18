@@ -176,6 +176,7 @@ pub async fn dry_run_review(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn sweep_review(
     engine: &str,
     engine_args: &[String],
@@ -374,7 +375,7 @@ async fn pump_stream<R, Reader>(
             Ok(0) => break,
             Ok(_) => {
                 let text = String::from_utf8_lossy(&chunk);
-                let trimmed = text.trim_end_matches(|c| c == '\r' || c == '\n');
+                let trimmed = text.trim_end_matches(['\r', '\n']);
                 if !trimmed.is_empty() {
                     let _ = app.emit(
                         "apsis-engine-log",

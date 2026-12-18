@@ -29,6 +29,8 @@
   }
 </script>
 
+<svelte:window onkeydown={(event) => { if (app.settingsOpen && event.key === 'Escape') app.closeSettings(); }} />
+
 <svelte:head><title>Apsis Console</title></svelte:head>
 
 <div class="shell">
@@ -36,7 +38,7 @@
     <div class="brand">
       <img class="logo" src="/logo.png" alt="Apsis" />
       <div>
-        <span>GitHub PR console</span>
+        <span>Apsis Console</span>
       </div>
     </div>
 
@@ -49,6 +51,7 @@
         {/if}
         <span class="login">{app.account.login}</span>
         {#if app.demo}<span class="badge demo">demo</span>{/if}
+        <button class="ghost small" onclick={() => app.openSettings()}>AI settings</button>
         <button class="ghost" onclick={() => void app.logout()}>Sign out</button>
       {:else}
         <span class="muted">Not signed in</span>
@@ -280,96 +283,6 @@
 
             <section class="block">
               <div class="block-head">
-                <h3>LLM server</h3>
-                <span class="muted small">used by dry run and repository check</span>
-              </div>
-
-              <div class="dryrun-grid">
-                <label class="field wide">
-                  <span>Server URL</span>
-                  <input bind:value={app.llmSettings.baseUrl} placeholder="http://localhost:8000/v1" spellcheck="false" />
-                </label>
-                <label class="field">
-                  <span>Provider</span>
-                  <select bind:value={app.llmSettings.provider}>
-                    <option value="">Repo config / auto</option>
-                    <option value="auto">Auto</option>
-                    <option value="hermes">Hermes</option>
-                    <option value="openai-compatible">OpenAI-compatible</option>
-                    <option value="anthropic">Anthropic</option>
-                    <option value="none">Disabled</option>
-                  </select>
-                </label>
-                <label class="field">
-                  <span>Review model</span>
-                  <input bind:value={app.llmSettings.reviewModel} placeholder="e.g. NousResearch/Hermes-4-70B" spellcheck="false" />
-                </label>
-                <label class="field">
-                  <span>Small model</span>
-                  <input bind:value={app.llmSettings.smallModel} placeholder="optional" spellcheck="false" />
-                </label>
-                <label class="field">
-                  <span>Temperature</span>
-                  <input type="number" step="0.05" bind:value={app.llmSettings.temperature} placeholder="0.6" />
-                </label>
-                <label class="field wide">
-                  <span>API key</span>
-                  <input
-                    type="password"
-                    bind:value={app.llmApiKey}
-                    placeholder={app.llmApiKeySaved ? 'Saved in OS keyring — leave blank to use it' : 'Optional — stored in OS keyring'}
-                    spellcheck="false"
-                    autocomplete="new-password"
-                  />
-                </label>
-              </div>
-
-              <div class="settings-actions">
-                <button class="small" onclick={() => void app.saveLlmSettings()}>Save settings</button>
-                <button class="small" onclick={() => void app.saveLlmApiKey()}>Save API key</button>
-                <button class="small" onclick={() => void app.testLlmConnection()} disabled={app.llmTestRunning}>
-                  {app.llmTestRunning ? 'Testing…' : 'Test connection'}
-                </button>
-                {#if app.llmApiKeySaved}
-                  <button class="small" onclick={() => void app.clearLlmApiKey()}>Remove saved key</button>
-                {/if}
-                {#if app.llmSettingsSaved}<span class="muted small">Settings saved</span>{/if}
-                {#if app.llmApiKeySaved && !app.llmApiKey}<span class="muted small">API key saved</span>{/if}
-              </div>
-
-              {#if app.settingsError}
-                <div class="banner error"><span>{app.settingsError}</span></div>
-              {/if}
-
-              {#if app.llmTestError}
-                <div class="banner error"><span>{app.llmTestError}</span></div>
-              {/if}
-
-              {#if app.llmTestRunning || app.llmTestLog.stdout || app.llmTestLog.stderr || app.llmTestOutput}
-                <div class="dryrun-live">
-                  <div class="dryrun-status">
-                    <span class="status-dot {app.llmTestRunning ? 'running' : 'done'}"></span>
-                    <span>{app.llmTestStatus || (app.llmTestRunning ? 'Testing connection…' : 'Finished')}</span>
-                    <span class="muted small">{app.llmTestElapsed}s</span>
-                  </div>
-                  {#if app.llmTestLog.stdout || app.llmTestLog.stderr}
-                    <pre class="dryrun-output llm-test-output">{formatLog(app.llmTestLog)}</pre>
-                  {:else if app.llmTestOutput}
-                    <pre class="dryrun-output llm-test-output">{app.llmTestOutput.stdout}{app.llmTestOutput.stderr ? `\n--- stderr ---\n${app.llmTestOutput.stderr}` : ''}</pre>
-                  {:else}
-                    <p class="muted small">Waiting for engine output…</p>
-                  {/if}
-                </div>
-              {/if}
-
-              <p class="muted small">
-                The API key is stored in the OS keyring, never in localStorage. The engine receives it
-                only as an environment variable for the dry run and repository check.
-              </p>
-            </section>
-
-            <section class="block">
-              <div class="block-head">
                 <h3>Dry run</h3>
                 <span class="muted small">writes nothing</span>
               </div>
@@ -503,6 +416,104 @@
       {/if}
     </main>
   {/if}
+
+  {#if app.settingsOpen}
+    <div class="modal-backdrop" role="presentation">
+      <div class="modal" role="dialog" aria-modal="true" aria-label="AI settings">
+        <div class="modal-head">
+          <div>
+            <p class="modal-eyebrow">Global</p>
+            <h2>AI settings</h2>
+          </div>
+          <button class="icon-button" onclick={() => app.closeSettings()} aria-label="Close AI settings">×</button>
+        </div>
+
+        <p class="muted small">
+          These settings apply to every dry run, repository check and connection test. The API key
+          stays in the OS keyring; non-secret values are stored locally in this app.
+        </p>
+
+        <div class="modal-grid">
+          <label class="field wide">
+            <span>Server URL</span>
+            <input bind:value={app.llmSettings.baseUrl} placeholder="http://localhost:8000/v1" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>Provider</span>
+            <select bind:value={app.llmSettings.provider}>
+              <option value="">Repo config / auto</option>
+              <option value="auto">Auto</option>
+              <option value="hermes">Hermes</option>
+              <option value="openai-compatible">OpenAI-compatible</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="none">Disabled</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Temperature</span>
+            <input type="number" step="0.05" bind:value={app.llmSettings.temperature} placeholder="0.6" />
+          </label>
+          <label class="field wide">
+            <span>Review model</span>
+            <input bind:value={app.llmSettings.reviewModel} placeholder="e.g. NousResearch/Hermes-4-70B" spellcheck="false" />
+          </label>
+          <label class="field wide">
+            <span>Small model</span>
+            <input bind:value={app.llmSettings.smallModel} placeholder="optional" spellcheck="false" />
+          </label>
+          <label class="field wide">
+            <span>API key</span>
+            <input
+              type="password"
+              bind:value={app.llmApiKey}
+              placeholder={app.llmApiKeySaved ? 'Saved in OS keyring — leave blank to use it' : 'Optional — stored in OS keyring'}
+              spellcheck="false"
+              autocomplete="new-password"
+            />
+          </label>
+        </div>
+
+        <div class="settings-actions">
+          <button class="small" onclick={() => void app.saveLlmSettings()}>Save settings</button>
+          <button class="small" onclick={() => void app.saveLlmApiKey()}>Save API key</button>
+          <button class="small" onclick={() => void app.testLlmConnection()} disabled={app.llmTestRunning}>
+            {app.llmTestRunning ? 'Testing…' : 'Test connection'}
+          </button>
+          {#if app.llmApiKeySaved}
+            <button class="small" onclick={() => void app.clearLlmApiKey()}>Remove saved key</button>
+          {/if}
+          {#if app.llmSettingsSaved}<span class="muted small">Settings saved</span>{/if}
+          {#if app.llmApiKeySaved && !app.llmApiKey}<span class="muted small">API key saved</span>{/if}
+        </div>
+
+        {#if app.settingsError}
+          <div class="banner error"><span>{app.settingsError}</span></div>
+        {/if}
+
+        {#if app.llmTestError}
+          <div class="banner error"><span>{app.llmTestError}</span></div>
+        {/if}
+
+        {#if app.llmTestRunning || app.llmTestLog.stdout || app.llmTestLog.stderr || app.llmTestOutput}
+          <div class="dryrun-live">
+            <div class="dryrun-status">
+              <span class="status-dot {app.llmTestRunning ? 'running' : 'done'}"></span>
+              <span>{app.llmTestStatus || (app.llmTestRunning ? 'Testing connection…' : 'Finished')}</span>
+              <span class="muted small">{app.llmTestElapsed}s</span>
+            </div>
+            {#if app.llmTestLog.stdout || app.llmTestLog.stderr}
+              <pre class="dryrun-output llm-test-output">{formatLog(app.llmTestLog)}</pre>
+            {:else if app.llmTestOutput}
+              <pre class="dryrun-output llm-test-output">{app.llmTestOutput.stdout}{app.llmTestOutput.stderr ? `\n--- stderr ---\n${app.llmTestOutput.stderr}` : ''}</pre>
+            {:else}
+              <p class="muted small">Waiting for engine output…</p>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
 
   {#if app.demo}
     <footer class="demo-bar">
@@ -1197,11 +1208,6 @@
     font-size: 12px;
   }
 
-  .dryrun-grid .field select {
-    padding: 8px 10px;
-    font-size: 12px;
-  }
-
   .settings-actions {
     display: flex;
     flex-wrap: wrap;
@@ -1290,6 +1296,193 @@
     font-size: 11px;
     color: var(--warn);
     background: var(--bg);
+  }
+
+  .topbar {
+    height: 52px;
+    flex-basis: 52px;
+    padding: 0 14px;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent),
+      rgba(10, 15, 27, 0.96);
+  }
+
+  .brand img.logo {
+    height: 30px;
+  }
+
+  .brand div span {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+
+  .workspace {
+    grid-template-columns: 238px minmax(0, 1fr) 360px;
+  }
+
+  .workspace.with-detail {
+    grid-template-columns: 238px minmax(0, 1fr) 360px;
+  }
+
+  .repos,
+  .prs,
+  .detail {
+    padding-top: 0;
+  }
+
+  .repos {
+    padding: 12px 10px;
+  }
+
+  .prs {
+    padding-top: 0;
+  }
+
+  .detail {
+    padding: 12px;
+  }
+
+  .panel-head.row {
+    padding: 12px 12px 8px;
+  }
+
+  .pr-list {
+    padding: 0 8px 14px;
+  }
+
+  .pr {
+    padding: 9px 9px;
+    gap: 8px;
+  }
+
+  .pr-title {
+    font-size: 12.5px;
+  }
+
+  .repo {
+    padding: 8px 9px;
+  }
+
+  .repo-name {
+    font-size: 12.5px;
+  }
+
+  .block {
+    padding: 11px 0;
+  }
+
+  .block-head h3,
+  h3 {
+    margin-bottom: 8px;
+    font-size: 11px;
+  }
+
+  .detail-head h2 {
+    font-size: 15px;
+  }
+
+  .detail-meta {
+    padding-bottom: 10px;
+    font-size: 10.5px;
+  }
+
+  .check-summary {
+    padding: 8px 10px;
+  }
+
+  .run {
+    padding: 6px 7px;
+    font-size: 11.5px;
+  }
+
+  .body {
+    padding: 10px;
+    font-size: 11.5px;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(3, 7, 15, 0.72);
+    backdrop-filter: blur(4px);
+  }
+
+  .modal {
+    width: min(760px, 100%);
+    max-height: 88vh;
+    overflow-y: auto;
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--panel);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  }
+
+  .modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+
+  .modal-eyebrow {
+    margin: 0 0 2px;
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .modal-head h2 {
+    margin: 0;
+    font-size: 20px;
+  }
+
+  .icon-button {
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: transparent;
+    color: var(--fg);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .icon-button:hover {
+    border-color: var(--accent);
+  }
+
+  .modal-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 14px 0 4px;
+  }
+
+  .modal-grid .field {
+    margin: 0;
+  }
+
+  .modal-grid .field.wide {
+    grid-column: 1 / -1;
+  }
+
+  .modal-grid .field input,
+  .modal-grid .field select {
+    padding: 9px 10px;
+    font-size: 12px;
+  }
+
+  .modal .settings-actions {
+    margin-top: 12px;
   }
 
   @media (max-width: 1100px) {

@@ -186,6 +186,7 @@ class AppState {
   llmApiKeySaved = $state(false);
   llmSettingsSaved = $state(false);
   settingsError = $state<string | null>(null);
+  settingsOpen = $state(false);
   dryRunRunning = $state(false);
   dryRunOutput = $state<RunOutputDto | null>(null);
   dryRunError = $state<string | null>(null);
@@ -343,6 +344,14 @@ class AppState {
     } finally {
       this.detailLoading = false;
     }
+  }
+
+  openSettings(): void {
+    this.settingsOpen = true;
+  }
+
+  closeSettings(): void {
+    this.settingsOpen = false;
   }
 
   saveLlmSettings(): void {

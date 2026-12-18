@@ -7,8 +7,9 @@ Providers:
   openai-compatible  - same transport with a generic prompt, for other open models.
   anthropic          - Anthropic API via the optional SDK (ANTHROPIC_API_KEY).
 
-Model output is treated as untrusted data: it can only produce findings, and every
-finding must point at a line that exists in the diff or it is dropped.
+Model output is treated as untrusted data: findings must point at a line that exists
+in the diff or they are dropped. Fixes are parsed and filtered to lines the PR added
+before any commit; the model never chooses which refs or files are written.
 """
 
 from __future__ import annotations
@@ -24,13 +25,13 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from . import apsis_env
+from . import apsis_env, patches
 from .count_examples import verify_range_count
 from .diffutil import added_lines, glob_match, head_lines, patch_lines
 from .github import SSL_CONTEXT, GitHubError
-from .models import Finding
+from .models import Finding, PullRequest
 from .review_context import architecture_context
-from .workspace import server_url
+from .workspace import Workspace, server_url
 
 log = logging.getLogger(__name__)
 
@@ -545,6 +546,102 @@ def _reference_links(items: Any, pr, visible: dict[str, dict[int, str]], anchor:
             if len(links) == 3:
                 break
     return links
+
+
+FIX_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "patch": {"type": "string"},
+        "fixed_ids": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["patch", "fixed_ids"],
+    "additionalProperties": False,
+}
+
+_FIX_SYSTEM = """You are a surgical code fixer for a GitHub pull request. Return a JSON object:
+{"patch": "<unified diff>", "fixed_ids": ["f1", ...]}.
+
+Use only this information: the PR diff, the findings, and optional file context.
+The patch must be a single zero-context unified diff (git diff -U0): no leading-space
+context lines, only - and + lines, with hunk headers matching their counts. Modify
+only lines added by this PR; never delete/replace lines that existed before the PR,
+do not reformat unrelated code, and do not add dependencies, delete files, or change
+CI/workflow files unless a finding explicitly requires it. Keep changes minimal and
+safe. If a finding cannot be fixed safely, omit its id from fixed_ids. Patch every
+finding you list in fixed_ids; do not list an id unless its file has a hunk in the patch.
+Return JSON only, no prose.
+"""
+
+
+def generate_fix(
+    provider: Provider,
+    cfg: dict[str, Any],
+    pr: PullRequest,
+    findings: list[Finding],
+    workspace: str | None = None,
+) -> tuple[str, list[Finding]] | None:
+    """Ask the model for a filtered patch. Returns (rendered_patch, fixed_findings).
+
+    The patch is still checked against the PR's added lines by the caller before it is
+    applied; this function rejects obvious non-diff/JSON output early.
+    """
+    if not findings:
+        return None
+    by_id = {f"f{i}": finding for i, finding in enumerate(findings, start=1)}
+    diff = build_diff(pr, set())
+    context_parts: list[str] = []
+    if workspace:
+        ws = Workspace(workspace)
+        for finding in findings[:8]:
+            try:
+                text = ws.show(pr.head_sha, finding.path) if finding.path else None
+            except Exception:
+                text = None
+            if text:
+                context_parts.append(f"--- {finding.path} ---\n{text[:12000]}")
+    findings_text = "\n".join(
+        f"{i}. id=f\"{i}\" path={finding.path}:{finding.line} kind={finding.check} "
+        f"title={finding.title} recommendation={finding.recommendation or ''}"
+        for i, finding in enumerate(findings, start=1)
+    )
+    user = (
+        f"PR #{pr.number}: {pr.title}\n\n"
+        f"DIFF:\n{diff}\n\n"
+        f"FINDINGS (use the id shown; one id per finding):\n{findings_text}\n\n"
+        f"CONTEXT:\n" + ("\n\n".join(context_parts) if context_parts else "(not available)") + "\n\n"
+        "Return the JSON object described above. Include only ids you can actually fix."
+    )
+    data = provider.complete_json(
+        model_for(cfg, "review_model"), _FIX_SYSTEM, user, FIX_SCHEMA, max_tokens=8000
+    )
+    if not isinstance(data, dict):
+        return None
+    patch = data.get("patch")
+    raw_ids = data.get("fixed_ids")
+    if not isinstance(patch, str) or not isinstance(raw_ids, list):
+        return None
+    ids = [value for value in raw_ids if isinstance(value, str) and value in by_id]
+    if not ids:
+        return None
+    author = {f.filename: added_lines(f.patch) for f in pr.files if f.patch}
+    kept = patches.keep_author_hunks(patch, author)
+    if not kept:
+        return None
+    fixed_paths = {by_id[key].path for key in ids if by_id[key].path}
+    kept = [fp for fp in kept if fp.path in fixed_paths]
+    if not kept:
+        return None
+    fixed = [
+        by_id[key]
+        for key in ids
+        if any(fp.path == by_id[key].path for fp in kept)
+    ]
+    if not fixed:
+        return None
+    rendered = patches.render(kept)
+    if not rendered or len(rendered.encode("utf-8")) > 250_000:
+        return None
+    return rendered, fixed
 
 
 def validate_review(data: dict, pr, files, rc: dict, visible: dict[str, dict[int, str]] | None = None) -> list[Finding]:

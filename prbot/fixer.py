@@ -8,7 +8,8 @@
                 "Allow edits by maintainers".
       suggest - posted as GitHub suggestion blocks the author applies in one click.
       comment - reports the finding and leaves the branch for the author to update.
-    If commit is not possible, the bot falls back to suggest.
+    /bot fix can also ask the model to patch model findings; the returned zero-context diff is
+    filtered to PR-added lines before commit. If commit is not possible, the bot falls back to suggest.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 from . import apsis_env, patches
 from .checks import Context
 from .config import autofix_mode
-from .diffutil import commentable_lines
+from .diffutil import added_lines, commentable_lines
 from .models import ADVISORY, Finding
 from .workspace import Workspace
 
@@ -47,7 +48,14 @@ def can_push(ctx: Context) -> bool:
     return not ctx.pr.is_fork or ctx.pr.maintainer_can_modify
 
 
-def apply_fixes(ctx: Context, findings: list[Finding], state: dict, force_commit: bool = False) -> FixResult:
+def apply_fixes(
+    ctx: Context,
+    findings: list[Finding],
+    state: dict,
+    force_commit: bool = False,
+    llm_patch: str | None = None,
+    llm_fixed: list[Finding] | None = None,
+) -> FixResult:
     res = FixResult()
     af = ctx.cfg["autofix"]
     configured_mode = autofix_mode(ctx.cfg)
@@ -65,13 +73,18 @@ def apply_fixes(ctx: Context, findings: list[Finding], state: dict, force_commit
             res.notes.append(f"Requested an update from `{ctx.pr.base_ref}`.")
             return res
 
-    # 2. Lint/format fixes produced by the analysis job.
+    # 2. Lint/format fixes produced by the analysis job, plus LLM-generated patches.
     lint_keys = {f.key for f in findings if f.check == "lint"}
     analysis = ctx.analysis
-    if not lint_keys or analysis is None or not analysis.file_patches:
+    fps = list(analysis.file_patches) if analysis is not None else []
+    if llm_patch:
+        author = {f.filename: added_lines(f.patch) for f in ctx.pr.files if f.patch}
+        fps.extend(patches.keep_author_hunks(llm_patch, author))
+    if not lint_keys and not llm_patch:
         return res
-    fps = analysis.file_patches
     tool_names = sorted({k[len("lint-"):] for k in lint_keys})
+    if llm_fixed:
+        tool_names.append("LLM")
     # one push attempt per commit (unless asked again with /bot fix); suggestions are
     # rebuilt every time and de-duplicated when posted
     if mode == "commit" and state.get("autofix_sha") == ctx.pr.head_sha and not force_commit:
@@ -94,6 +107,7 @@ def apply_fixes(ctx: Context, findings: list[Finding], state: dict, force_commit
                     if ws.commit_and_push(ctx.pr, sorted(paths), msg, push_token()):
                         res.pushed = True
                         res.resolved |= lint_keys
+                        res.resolved |= {f.key for f in (llm_fixed or [])}
                         res.notes.append(f"Pushed a commit applying {', '.join(f'`{t}`' for t in tool_names)} "
                                          f"to {len(fps)} file(s), on lines this PR added.")
                         return res
