@@ -47,12 +47,56 @@ impl AppState {
     }
 }
 
-fn token_from_state(state: &AppState) -> Option<String> {
-    state.token().or_else(|| auth::read_token().ok())
+#[derive(Deserialize)]
+struct OAuthTokenResponse {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+    error: Option<String>,
+    error_description: Option<String>,
 }
 
-fn api_from_state(state: &AppState) -> Result<Api, String> {
-    token_from_state(state)
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+async fn token_from_state(state: &AppState) -> Result<Option<String>, String> {
+    let token = state.token().or_else(|| auth::read_token().ok());
+    let Some(token) = token else { return Ok(None); };
+    let Some((refresh, client_id, expires_at)) = auth::read_app_session()? else {
+        return Ok(Some(token));
+    };
+    if expires_at > unix_now().saturating_add(60) {
+        return Ok(Some(token));
+    }
+
+    let response = reqwest::Client::new()
+        .post("https://github.com/login/oauth/access_token")
+        .header("Accept", "application/json")
+        .form(&[
+            ("client_id", client_id.as_str()),
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+        ])
+        .send().await.map_err(|e| format!("GitHub token refresh failed: {e}"))?
+        .error_for_status().map_err(|e| format!("GitHub token refresh failed: {e}"))?
+        .json::<OAuthTokenResponse>().await
+        .map_err(|e| format!("GitHub token refresh response was invalid: {e}"))?;
+
+    if let Some(error) = response.error {
+        return Err(response.error_description.unwrap_or(error));
+    }
+    let access = response.access_token.ok_or_else(|| "GitHub did not return a refreshed access token".to_string())?;
+    let next_refresh = response.refresh_token.unwrap_or(refresh);
+    let expiry = unix_now().saturating_add(response.expires_in.unwrap_or(28_800));
+    auth::save_token(&access)?;
+    auth::save_app_session(&next_refresh, &client_id, expiry)?;
+    state.set_token(Some(access.clone()));
+    Ok(Some(access))
+}
+
+async fn api_from_state(state: &AppState) -> Result<Api, String> {
+    token_from_state(state).await?
         .map(Api::from_token)
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())
 }
@@ -69,6 +113,7 @@ async fn save_token(state: State<'_, AppState>, token: String) -> Result<Account
     }
 
     github::save_token(&token)?;
+    auth::clear_app_session()?;
     // Keep the token in memory for this session as well as the keyring, so the
     // first repository load does not depend on a second keyring read.
     state.set_token(Some(token.clone()));
@@ -91,7 +136,7 @@ async fn save_token(state: State<'_, AppState>, token: String) -> Result<Account
 
 #[tauri::command]
 async fn whoami(state: State<'_, AppState>) -> Result<AccountDto, String> {
-    let api = api_from_state(&state)?;
+    let api = api_from_state(&state).await?;
     api.whoami().await
 }
 
@@ -103,6 +148,7 @@ fn has_token() -> Result<bool, String> {
 #[tauri::command]
 fn clear_token(state: State<'_, AppState>) -> Result<(), String> {
     github::clear_token()?;
+    auth::clear_app_session()?;
     state.set_token(None);
     Ok(())
 }
@@ -193,7 +239,7 @@ async fn sweep(
     app: tauri::AppHandle,
     run_id: String,
 ) -> Result<engine::RunOutputDto, String> {
-    let token = token_from_state(&state)
+    let token = token_from_state(&state).await?
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
     engine::sweep_review(
         &engine,
