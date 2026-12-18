@@ -2,6 +2,14 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.3
+
+### Fixed
+
+- Keep the GitHub token in app memory after sign-in, so repository and PR loads use it
+  directly instead of re-reading the keyring. This fixes "not signed in (no matching
+  entry found in secure storage)" after clicking Connect.
+
 ## 0.0.2
 
 ### Fixed

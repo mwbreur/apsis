@@ -96,9 +96,8 @@ pub fn dry_run_args(
 }
 
 #[tauri::command]
-pub async fn dry_run_review(args: DryRunArgs) -> Result<RunOutputDto, String> {
-    let token = crate::auth::read_token()?;
-    run_engine(args, &token).await
+pub async fn dry_run_review(args: DryRunArgs, token: &str) -> Result<RunOutputDto, String> {
+    run_engine(args, token).await
 }
 
 async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, String> {

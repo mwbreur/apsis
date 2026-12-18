@@ -7,29 +7,69 @@ pub mod auth;
 pub mod engine;
 pub mod github;
 
+use std::sync::Mutex;
+
+use tauri::State;
+
 use github::{AccountDto, Api, PrDetailDto, PrDto, RepoDto};
 
+pub struct AppState {
+    token: Mutex<Option<String>>,
+}
+
+impl AppState {
+    fn new() -> Self {
+        Self {
+            token: Mutex::new(None),
+        }
+    }
+
+    fn set_token(&self, token: Option<String>) {
+        if let Ok(mut guard) = self.token.lock() {
+            *guard = token;
+        }
+    }
+
+    fn token(&self) -> Option<String> {
+        self.token.lock().ok().and_then(|token| token.clone())
+    }
+}
+
+fn token_from_state(state: &AppState) -> Option<String> {
+    state.token().or_else(|| auth::read_token().ok())
+}
+
+fn api_from_state(state: &AppState) -> Result<Api, String> {
+    token_from_state(state)
+        .map(Api::from_token)
+        .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())
+}
+
 #[tauri::command]
-async fn save_token(token: String) -> Result<AccountDto, String> {
+async fn save_token(state: State<'_, AppState>, token: String) -> Result<AccountDto, String> {
     let token = token.trim().to_string();
     if token.is_empty() {
         return Err("Paste a GitHub personal access token.".into());
     }
 
     github::save_token(&token)?;
+    // Keep the token in memory for this session as well as the keyring, so the
+    // first repository load does not depend on a second keyring read.
+    state.set_token(Some(token.clone()));
     match Api::from_token(token.clone()).whoami().await {
         Ok(account) => Ok(account),
         Err(err) => {
-            // Don't leave an unusable token in the keychain.
+            // Don't leave an unusable token in the keychain or memory.
             let _ = github::clear_token();
+            state.set_token(None);
             Err(err)
         }
     }
 }
 
 #[tauri::command]
-async fn whoami() -> Result<AccountDto, String> {
-    let api = Api::from_keyring()?;
+async fn whoami(state: State<'_, AppState>) -> Result<AccountDto, String> {
+    let api = api_from_state(&state)?;
     api.whoami().await
 }
 
@@ -39,8 +79,10 @@ fn has_token() -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn clear_token() -> Result<(), String> {
-    github::clear_token()
+fn clear_token(state: State<'_, AppState>) -> Result<(), String> {
+    github::clear_token()?;
+    state.set_token(None);
+    Ok(())
 }
 
 #[tauri::command]
@@ -63,26 +105,37 @@ fn clear_llm_api_key() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn list_repos() -> Result<Vec<RepoDto>, String> {
-    let api = Api::from_keyring()?;
+async fn list_repos(state: State<'_, AppState>) -> Result<Vec<RepoDto>, String> {
+    let api = api_from_state(&state)?;
     api.list_repos(50).await
 }
 
 #[tauri::command]
-async fn list_prs(owner: String, name: String, limit: Option<u32>) -> Result<Vec<PrDto>, String> {
+async fn list_prs(
+    state: State<'_, AppState>,
+    owner: String,
+    name: String,
+    limit: Option<u32>,
+) -> Result<Vec<PrDto>, String> {
     let limit = limit.unwrap_or(30).clamp(1, 100);
-    let api = Api::from_keyring()?;
+    let api = api_from_state(&state)?;
     api.list_prs(&owner, &name, limit).await
 }
 
 #[tauri::command]
-async fn get_pr(owner: String, name: String, number: u64) -> Result<PrDetailDto, String> {
-    let api = Api::from_keyring()?;
+async fn get_pr(
+    state: State<'_, AppState>,
+    owner: String,
+    name: String,
+    number: u64,
+) -> Result<PrDetailDto, String> {
+    let api = api_from_state(&state)?;
     api.get_pr(&owner, &name, number).await
 }
 
 #[tauri::command]
 async fn dry_run(
+    state: State<'_, AppState>,
     repo: String,
     number: u64,
     workspace: Option<String>,
@@ -90,19 +143,25 @@ async fn dry_run(
     #[allow(non_snake_case)] engineArgs: Vec<String>,
     llm: engine::LlmSettings,
 ) -> Result<engine::RunOutputDto, String> {
-    engine::dry_run_review(engine::DryRunArgs {
-        repo,
-        number,
-        workspace,
-        engine,
-        engine_args: engineArgs,
-        llm,
-    })
+    let token = token_from_state(&state)
+        .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
+    engine::dry_run_review(
+        engine::DryRunArgs {
+            repo,
+            number,
+            workspace,
+            engine,
+            engine_args: engineArgs,
+            llm,
+        },
+        &token,
+    )
     .await
 }
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             save_token,
             whoami,
