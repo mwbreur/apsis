@@ -30,9 +30,9 @@ def test_forbidden_repository_override_is_rejected():
 
 def test_organization_requirements_outrank_team_requirements():
     result = resolve_profiles(
-        "version: 1\\nconstraints:\\n  required:\\n    checks:\\n      lint:\\n        severity: blocking\\n",
-        "version: 1\\nconstraints:\\n  required:\\n    checks:\\n      lint:\\n        severity: advisory\\n",
-        "version: 1\\nsettings: {}\\n",
+        "version: 1\nconstraints:\n  required:\n    checks:\n      lint:\n        severity: blocking\n",
+        "version: 1\nconstraints:\n  required:\n    checks:\n      lint:\n        severity: advisory\n",
+        "version: 1\nsettings: {}\n",
     )
     assert result["effective"]["checks"]["lint"]["severity"] == "blocking"
 
