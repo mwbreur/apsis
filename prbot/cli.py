@@ -28,6 +28,7 @@ from . import __version__, analyzer, apsis_env
 from .commands import handle_comment
 from .config import parse_config
 from .audit import append_event, export_events, make_event
+from .policy import resolve_profiles
 from .github import GitHub
 from .runner import render_report, review_pr, sweep
 from .workspace import server_url
@@ -279,6 +280,23 @@ def cmd_config(args, gh: GitHub | None) -> int:
     return 0
 
 
+def cmd_policy_resolve(args, gh) -> int:
+    def read(path):
+        if not path:
+            return None
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    result = resolve_profiles(read(args.organization), read(args.team), read(args.repository))
+    rendered = json.dumps(result, indent=2, sort_keys=True) if args.json else yaml.safe_dump(result, sort_keys=False)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(rendered)
+    else:
+        print(rendered)
+    return 0
+
+
 def cmd_pins(args, gh) -> int:
     from .tools import python_pins
     print(" ".join(python_pins(args.workspace or ".")))
@@ -378,6 +396,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("event", help="GitHub Actions entry point")
 
+    policy = sub.add_parser("policy-resolve", help="resolve trusted organization/team/repository policy profiles")
+    policy.add_argument("--organization", required=True, help="trusted organization profile YAML")
+    policy.add_argument("--team", help="optional trusted team profile YAML")
+    policy.add_argument("--repository", help="repository profile YAML")
+    policy.add_argument("--output", help="write resolved policy to a file")
+    policy.add_argument("--json", action="store_true", help="emit JSON instead of YAML")
+
     sub.add_parser("pins", help="print pip specs for the repo's pinned lint tools (uses --workspace)")
 
     sub.add_parser("llm-check", help="test the configured LLM endpoint with a tiny completion")
@@ -402,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_llm_check(args)
     if args.cmd == "config":
         return cmd_config(args, None)
+    if args.cmd == "policy-resolve":
+        return cmd_policy_resolve(args, None)
     if args.cmd == "pins":
         return cmd_pins(args, None)
     if args.cmd == "analyze":
