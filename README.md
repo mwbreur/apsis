@@ -23,9 +23,6 @@ never writes to GitHub; the Python engine remains the only writer. See
 [gui/README.md](gui/README.md) for run/auth notes.
 
 ![Apsis Console banner](gui/banner.png)
-
-![Apsis Console interface](gui/banner.png)
-
 Release notes live in [CHANGELOG.md](CHANGELOG.md). The longer-term enterprise priorities and known product gaps are tracked in the [Apsis roadmap](docs/ROADMAP.md).
 
 To enable model reviews, set both `llm.provider` and `llm.review_model` in
