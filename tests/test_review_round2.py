@@ -148,8 +148,9 @@ def _repo(tmp_path, files):
     repo = tmp_path / "r"
     repo.mkdir()
     for name, text in files.items():
-        (repo / name).write_text(text)
+        (repo / name).write_text(text, newline="\n")
     _git(repo, "init", "-q")
+    _git(repo, "config", "core.autocrlf", "false")
     _git(repo, "add", ".")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
     return str(repo)
@@ -160,6 +161,15 @@ def test_apply_refuses_paths_outside_the_allowed_set(tmp_path):
     two = (_diff("@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n") + _diff("@@ -1,1 +1,1 @@\n-safe\n+EVIL\n", "victim.py"))
     assert not ws.apply(two, allowed={"m.py"})
     assert open(os.path.join(ws.path, "victim.py")).read() == "safe\n"
+    assert ws.apply(_diff("@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n"), allowed={"m.py"})
+
+
+def test_apply_preserves_autocrlf(tmp_path):
+    repo = _repo(tmp_path, {"m.py": "x = 1\n"})
+    _git(repo, "config", "core.autocrlf", "true")
+    with open(os.path.join(repo, "m.py"), "wb") as fh:
+        fh.write(b"x = 1\r\n")  # CRLF worktree, LF index/patch
+    ws = Workspace(repo)
     assert ws.apply(_diff("@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n"), allowed={"m.py"})
 
 
@@ -178,7 +188,7 @@ def test_reset_removes_planted_files(tmp_path):
 
 def test_insertion_and_final_newline_round_trip(tmp_path):
     ws = Workspace(_repo(tmp_path, {"m.py": "a\nb"}))  # no final newline
-    with open(os.path.join(ws.path, "m.py"), "w") as fh:
+    with open(os.path.join(ws.path, "m.py"), "w", newline="\n") as fh:
         fh.write("import os\na\nb\n")
     diff = ws.diff()
     ws.reset()
@@ -391,7 +401,10 @@ def test_symlinked_workspace_still_lints(tmp_path):
     real.mkdir()
     (real / "a.py").write_text("x=1\n")
     link = tmp_path / "link"
-    os.symlink(real, link)
+    try:
+        os.symlink(real, link)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable in this environment: {exc}")
     pr = PullRequest.from_api(pr_data())
     pr.files = [ChangedFile("a.py", "modified", 1, 0, "@@ -1 +1 @@\n+x=1")]
     ctx = analyzer._Ctx(pr=pr, cfg=parse_config(None), workspace=str(link))

@@ -375,7 +375,10 @@ def test_option_like_and_symlinked_files_are_skipped(tmp_path):
     ws.mkdir()
     (ws / "ok.py").write_text("x=1\n")
     (ws / "-rf.py").write_text("x=1\n")
-    os.symlink("/etc/hosts", ws / "link.py")
+    try:
+        os.symlink("/etc/hosts", ws / "link.py")
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable in this environment: {exc}")
     pr = PullRequest.from_api(pr_data())
     pr.files = [ChangedFile(n, "modified", 1, 0, "@@ -1 +1 @@\n+x") for n in ("ok.py", "-rf.py", "link.py")]
     ctx = _Ctx(pr=pr, cfg=parse_config(None), workspace=str(ws))

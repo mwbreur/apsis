@@ -96,6 +96,21 @@ class Workspace:
         # the global config (where actions/checkout records safe.directory) is ignored
         return [*_GIT_SAFE, "-c", f"safe.directory={self.path}"]
 
+    def _config_value(self, key: str) -> str | None:
+        """Read an effective config value with normal global/system config.
+
+        Only safe, non-security settings are read this way; all Git commands still
+        run with hooks/filters disabled via _git_env().
+        """
+        env = scrubbed_env()
+        for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"):
+            env.pop(name, None)
+        r = run(["git", *self._safe(), "config", "--get", key], self.path, env=env)
+        if r.code != 0:
+            return None
+        value = r.out.strip()
+        return value or None
+
     def git_out(self, *args: str) -> str:
         """stdout only (stderr dropped), for commands whose output is parsed."""
         try:
@@ -157,7 +172,13 @@ class Workspace:
 
     def apply(self, patch: str, allowed: set[str] | None = None) -> bool:
         """Apply a zero-context patch, only if it touches nothing outside `allowed`."""
-        base = ["git", *self._safe(), "apply", "--unidiff-zero", "--whitespace=nowarn"]
+        # Preserve core.autocrlf (a safe, non-security setting) so LF patches apply
+        # to CRLF Windows checkouts; hooks/filters still run disabled via _git_env().
+        autocrlf = self._config_value("core.autocrlf")
+        base = ["git", *self._safe()]
+        if autocrlf:
+            base += ["-c", f"core.autocrlf={autocrlf}"]
+        base += ["apply", "--unidiff-zero", "--whitespace=nowarn"]
         if allowed is not None:
             r = run([*base, "--check", "-"], self.path, stdin=patch, env=_git_env())
             if r.code != 0:
