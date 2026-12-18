@@ -17,14 +17,29 @@ All notable changes to Apsis are documented here.
   when the GraphQL detail query returns 500, so PR details load when GraphQL is
   briefly unavailable.
 
+## Unreleased
+
+### Added
+- Python 3.10/3.12/3.13 on Ubuntu and Windows, native Rust backend tests, CodeQL,
+  dependency review, and Dependabot ([#9](https://github.com/mwbreur/apsis/pull/9)).
+- Tagged release version checks, Windows NSIS builds, SHA-256 manifests, SPDX SBOM,
+  and build provenance attestations ([#10](https://github.com/mwbreur/apsis/pull/10)).
+- Deterministic organization/team/repository policy resolution with enforced trusted
+  constraints, a resolver CLI, and tests ([#11](https://github.com/mwbreur/apsis/pull/11)).
+- Secret-free local JSONL audit events with JSON/CSV export ([#12](https://github.com/mwbreur/apsis/pull/12)).
+- GitHub App device-flow sign-in with keyring-backed refresh tokens and hardened
+  session handling ([#13](https://github.com/mwbreur/apsis/pull/13)).
+
+These changes are merged on `main` and will ship in the next release. The current
+automated desktop release target remains Windows NSIS and is unsigned until signing
+credentials are configured. See [the next-release checklist](docs/ROADMAP.md).
+
 ## 0.0.6
 
 ### Fixed
 
-- Preserve `core.autocrlf` when applying patches, fixing `/bot fix` on Windows CRLF
-  checkouts ([#7](https://github.com/mwbreur/apsis/issues/7)).
-- Make Windows test fixtures explicit LF and skip symlink tests when the OS denies
-  symlink creation, so the Windows suite is green ([#8](https://github.com/mwbreur/apsis/issues/8)).
+- Preserve `core.autocrlf` when applying patches, fixing `/bot fix` on Windows CRLF checkouts ([#7](https://github.com/mwbreur/apsis/issues/7)).
+- Make Windows test fixtures explicit LF and skip symlink tests when the OS denies symlink creation, so the Windows suite is portable ([#8](https://github.com/mwbreur/apsis/issues/8)).
 
 ## 0.0.5
 
@@ -59,8 +74,7 @@ All notable changes to Apsis are documented here.
 ### Fixed
 
 - Keep the GitHub token in app memory after sign-in, so repository and PR loads use it
-  directly instead of re-reading the keyring. This fixes "not signed in (no matching
-  entry found in secure storage)" after clicking Connect.
+  directly instead of re-reading the keyring. This fixes "not signed in (no matching entry found in secure storage)" after clicking Connect.
 
 ## 0.0.2
 
@@ -83,13 +97,11 @@ All notable changes to Apsis are documented here.
 - Rebuilt desktop installer as `Apsis Console_0.0.1_x64-setup.exe`.
 - LLM settings panel in the console: server URL, provider, review/small models, temperature,
   and API key. The API key is stored in the OS keyring; other settings persist in the browser.
-  Dry runs pass `APSIS_LLM_*` values to the engine; blank fields fall back to repo config.
+  Dry runs pass `APSIS_LLM_*` values to the engine; the API key comes from the OS keyring.
 
 ### Changed
 
-- Console rebranded to Apsis and moved to the darker dashboard palette (`#0b1020` canvas,
-  `#121a28` panels, `#223044` borders) with cyan-blue accents.
+- Console rebranded to Apsis and moved to the darker dashboard palette.
 - Banner and logo now use the supplied brand-sheet artwork.
 - Replaced the previous engine name, CLI commands, environment variables, and workflow
   names with Apsis.
-- Replaced the icon, logo, and banner with the supplied assets.
