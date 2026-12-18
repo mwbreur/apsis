@@ -67,7 +67,7 @@ def resolve_profiles(organization: str, team: str | None = None, repository: str
         if label != "repository":
             constraints.append((label, profile["constraints"]))
     repo_settings = profiles[2][1]["settings"]
-    for label, constraint in constraints:
+    for label, constraint in reversed(constraints):
         for path in constraint["forbidden_overrides"]:
             if _has_path(repo_settings, path):
                 raise ValueError(f"repository profile may not override protected setting: {path}")
