@@ -12,10 +12,14 @@ Python `orbit` engine remains the only writer; the console can run
 
 ## Design
 
-The interface uses the dashboard palette: `#151c26` canvas, `#1b2236` panels,
-`#2a3348` borders, `#e6e9ef` text, and `#27c6f3` / `#429bf4` cyan-blue accents.
+The interface uses the dashboard palette: `#0b1020` canvas, `#121a28` panels,
+`#223044` borders, `#e6e9ef` text, and `#27c6f3` / `#429bf4` cyan-blue accents.
+
+![Dashboard reference](brand/dashboard.jpg)
+
 `icon.png` is the icon source (2048×2048), `static/logo.svg` is the primary mark,
-and `banner.png` is the 1200×400 banner (exported at 2×).
+and `banner.png` is the 1200×400 banner composed from the dashboard reference in
+`brand/dashboard.jpg`. `brand/banner.html` is the banner source.
 
 ## Stack
 

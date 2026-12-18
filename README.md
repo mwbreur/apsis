@@ -4,7 +4,17 @@
 
 Orbit pre-reviews GitHub pull requests on any repository. It finds problems, then either
 **fixes them** or **comments so the author can fix them**. A PR reaches the maintainer queue
-(`bot:ready-for-review`) only once nothing blocks it.
+## Desktop console
+
+A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests
+and running `orbit review --dry-run`. It never writes to GitHub; the Python engine
+remains the only writer. See [gui/README.md](gui/README.md) for run/auth notes.
+
+![Orbit Console banner](gui/banner.png)
+
+![Dashboard reference](gui/brand/dashboard.jpg)
+
+Release notes live in [CHANGELOG.md](CHANGELOG.md).
 
 To enable model reviews, set both `llm.provider` and `llm.review_model` in
 `.github/prereview.yml`. Use the exact model ID your provider exposes. For example:
