@@ -2,6 +2,24 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.4
+
+### Added
+
+- GUI LLM **Test connection** using a new read-only `apsis llm-check` (tiny JSON
+  completion; no GitHub token, no writes).
+- GUI **Repository check** running `apsis --dry-run sweep OWNER/REPO --limit N` with
+  the configured LLM and token; output is shown in the panel.
+- GitHub avatar in the header after login (from `/user`, with initial-letter fallback).
+- **Open on GitHub** now hands the PR URL to the OS default browser via Rust instead of
+  trying a webview popup that silently does nothing.
+- Engine auto-resolution: a bare `apsis` is looked up on PATH and standard pip/uv tool
+  locations, with a **Locate engine** button and a clear install/path error.
+
+### Fixed
+
+- The LLM API key is saved and passed to both dry runs and repository sweeps.
+
 ## 0.0.3
 
 ### Fixed

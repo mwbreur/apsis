@@ -16,6 +16,7 @@ const API: &str = "https://api.github.com";
 #[serde(rename_all = "camelCase")]
 pub struct AccountDto {
     pub login: String,
+    pub avatar_url: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -296,9 +297,13 @@ impl Api {
         #[derive(Deserialize)]
         struct User {
             login: String,
+            avatar_url: String,
         }
         let user: User = self.rest("/user").await?;
-        Ok(AccountDto { login: user.login })
+        Ok(AccountDto {
+            login: user.login,
+            avatar_url: user.avatar_url,
+        })
     }
 
     pub async fn list_repos(&self, first: u32) -> Result<Vec<RepoDto>, String> {

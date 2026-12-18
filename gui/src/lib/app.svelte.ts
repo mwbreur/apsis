@@ -167,6 +167,8 @@ class AppState {
   workspace = $state('');
   engine = $state('apsis');
   engineArgsText = $state('');
+  engineLocating = $state(false);
+  engineError = $state<string | null>(null);
   llmSettings = $state<LlmSettings>(loadLlmSettings());
   llmApiKey = $state('');
   llmApiKeySaved = $state(false);
@@ -175,6 +177,13 @@ class AppState {
   dryRunRunning = $state(false);
   dryRunOutput = $state<RunOutputDto | null>(null);
   dryRunError = $state<string | null>(null);
+  llmTestRunning = $state(false);
+  llmTestOutput = $state<RunOutputDto | null>(null);
+  llmTestError = $state<string | null>(null);
+  checkRepoRunning = $state(false);
+  checkRepoOutput = $state<RunOutputDto | null>(null);
+  checkRepoError = $state<string | null>(null);
+  repoLimit = $state('20');
   busy = $state(false);
   error = $state<string | null>(null);
   demo = $state(false);
@@ -409,6 +418,132 @@ class AppState {
       this.dryRunError = errorMessage(err);
     } finally {
       this.dryRunRunning = false;
+    }
+  }
+
+  async openDetail(url: string): Promise<void> {
+    if (isTauri()) {
+      try {
+        await api.openExternal(url);
+      } catch (err) {
+        this.error = errorMessage(err);
+      }
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  async locateEngine(): Promise<void> {
+    if (!isTauri()) {
+      this.engineError = 'Demo mode: engine detection needs the desktop app.';
+      return;
+    }
+    this.engineLocating = true;
+    this.engineError = null;
+    try {
+      this.engine = await api.locateEngine(this.engine.trim() || 'apsis');
+    } catch (err) {
+      this.engineError = errorMessage(err);
+    } finally {
+      this.engineLocating = false;
+    }
+  }
+
+  async testLlmConnection(): Promise<void> {
+    if (!isTauri()) {
+      this.llmTestError = 'Demo mode: the LLM connection test needs the desktop engine.';
+      return;
+    }
+    const temperature = this.llmSettings.temperature.trim();
+    if (temperature && !Number.isFinite(Number(temperature))) {
+      this.llmTestError = 'Temperature must be a number.';
+      return;
+    }
+    if (this.llmApiKey.trim()) {
+      try {
+        await api.saveLlmApiKey(this.llmApiKey.trim());
+        this.llmApiKeySaved = true;
+      } catch (err) {
+        this.llmTestError = errorMessage(err);
+        return;
+      }
+    }
+    persistLlmSettings(this.llmSettings);
+    this.llmSettingsSaved = true;
+
+    this.llmTestRunning = true;
+    this.llmTestError = null;
+    this.llmTestOutput = null;
+    try {
+      const engineArgs = this.engineArgsText.trim()
+        ? this.engineArgsText.trim().split(/\s+/)
+        : [];
+      this.llmTestOutput = await api.testLlmConnection(
+        this.engine.trim() || 'apsis',
+        engineArgs,
+        this.llmSettings
+      );
+    } catch (err) {
+      this.llmTestError = errorMessage(err);
+    } finally {
+      this.llmTestRunning = false;
+    }
+  }
+
+  async checkRepository(): Promise<void> {
+    if (!this.selectedRepo) {
+      this.checkRepoError = 'Select a repository first.';
+      return;
+    }
+    if (!isTauri()) {
+      this.checkRepoOutput = {
+        exitCode: 0,
+        stdout: `Demo mode: the repository check needs the desktop engine.\n\nIn the real app this runs:\n  apsis --dry-run sweep ${this.selectedRepo} --limit ${this.repoLimit || 20}\n\nIt reviews open pull requests with the configured LLM and reports findings without writing to GitHub.`,
+        stderr: ''
+      };
+      return;
+    }
+    const temperature = this.llmSettings.temperature.trim();
+    if (temperature && !Number.isFinite(Number(temperature))) {
+      this.checkRepoError = 'Temperature must be a number.';
+      return;
+    }
+    if (this.llmApiKey.trim()) {
+      try {
+        await api.saveLlmApiKey(this.llmApiKey.trim());
+        this.llmApiKeySaved = true;
+      } catch (err) {
+        this.checkRepoError = errorMessage(err);
+        return;
+      }
+    }
+    persistLlmSettings(this.llmSettings);
+    this.llmSettingsSaved = true;
+
+    const parsedLimit = Number(this.repoLimit);
+    const limit =
+      Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(100, Math.floor(parsedLimit)) : 20;
+
+    this.checkRepoRunning = true;
+    this.checkRepoError = null;
+    this.checkRepoOutput = null;
+    try {
+      const [owner, name] = this.selectedRepo.split('/');
+      const engineArgs = this.engineArgsText.trim()
+        ? this.engineArgsText.trim().split(/\s+/)
+        : [];
+      this.checkRepoOutput = await api.sweep(
+        `${owner}/${name}`,
+        limit,
+        this.workspace.trim() || null,
+        this.engine.trim() || 'apsis',
+        engineArgs,
+        this.llmSettings
+      );
+    } catch (err) {
+      this.checkRepoError = errorMessage(err);
+    } finally {
+      this.checkRepoRunning = false;
     }
   }
 

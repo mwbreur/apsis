@@ -134,6 +134,53 @@ async fn get_pr(
 }
 
 #[tauri::command]
+fn locate_engine(engine: String) -> Result<String, String> {
+    engine::resolve_engine(&engine)
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let url = url.trim();
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("Only http(s) links can be opened.".into());
+    }
+    opener::open_browser(url).map_err(|err| format!("could not open browser: {err}"))
+}
+
+#[tauri::command]
+async fn test_llm_connection(
+    engine: String,
+    engine_args: Vec<String>,
+    llm: engine::LlmSettings,
+) -> Result<engine::RunOutputDto, String> {
+    engine::llm_check(&engine, &engine_args, &llm).await
+}
+
+#[tauri::command]
+async fn sweep(
+    state: State<'_, AppState>,
+    repo: String,
+    limit: u32,
+    workspace: Option<String>,
+    engine: String,
+    engine_args: Vec<String>,
+    llm: engine::LlmSettings,
+) -> Result<engine::RunOutputDto, String> {
+    let token = token_from_state(&state)
+        .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
+    engine::sweep_review(
+        &engine,
+        &engine_args,
+        &repo,
+        limit,
+        workspace.as_deref(),
+        &llm,
+        &token,
+    )
+    .await
+}
+
+#[tauri::command]
 async fn dry_run(
     state: State<'_, AppState>,
     repo: String,
@@ -173,6 +220,10 @@ pub fn run() {
             list_repos,
             list_prs,
             get_pr,
+            locate_engine,
+            open_external,
+            test_llm_connection,
+            sweep,
             dry_run
         ])
         .run(tauri::generate_context!())

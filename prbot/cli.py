@@ -6,6 +6,7 @@
   prbot prepare OWNER/REPO NUMBER  analysis job, step 1: PR data + git objects (read-only token)
   prbot analyze                    analysis job, step 2: run the repo's tools (no secrets)
   prbot config [FILE]              print the merged configuration
+  prbot llm-check                  test the configured LLM endpoint (read-only)
   prbot pins                       pip specs for the repo's pinned lint tools
 """
 
@@ -263,6 +264,56 @@ def cmd_pins(args, gh) -> int:
     return 0
 
 
+def cmd_llm_check(args, gh: GitHub | None = None) -> int:
+    """Check that the configured LLM endpoint can return a tiny JSON answer.
+
+    This is a read-only connection test: it needs no GitHub token and writes
+    nothing. The GUI calls it when you press "Test connection".
+    """
+    from .llm import make_provider, model_for
+
+    cfg = parse_config(None)
+    provider = make_provider(cfg)
+    if provider is None:
+        print(
+            "LLM connection failed: no provider configured. Set a provider and base URL/model "
+            "in the GUI, or APSIS_LLM_PROVIDER / APSIS_LLM_BASE_URL / APSIS_LLM_REVIEW_MODEL.",
+            file=sys.stderr,
+        )
+        return 2
+    model = model_for(cfg, "review_model") or model_for(cfg, "small_model")
+    if not model:
+        print(
+            "LLM connection failed: no review model configured. Set llm.review_model or "
+            "APSIS_LLM_REVIEW_MODEL.",
+            file=sys.stderr,
+        )
+        return 2
+
+    schema = {
+        "type": "object",
+        "properties": {"reply": {"type": "string"}},
+        "required": ["reply"],
+        "additionalProperties": False,
+    }
+    data = provider.complete_json(
+        model,
+        "You are checking an LLM connection.",
+        'Reply with JSON: {"reply": "ok"}',
+        schema,
+        200,
+    )
+    if not isinstance(data, dict) or "reply" not in data:
+        print(
+            f"LLM connection failed: {getattr(provider, 'name', 'provider')} did not return valid JSON "
+            f"for model {model}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"LLM connection OK ({provider.name}, model {model})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Apsis reviews GitHub pull requests")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -301,6 +352,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("pins", help="print pip specs for the repo's pinned lint tools (uses --workspace)")
 
+    sub.add_parser("llm-check", help="test the configured LLM endpoint with a tiny completion")
+
     c = sub.add_parser("config", help="print the merged config")
     c.add_argument("file", nargs="?")
     return p
@@ -313,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--use-git-credentials is available for review and sweep")
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
+    if args.cmd == "llm-check":
+        return cmd_llm_check(args)
     if args.cmd == "config":
         return cmd_config(args, None)
     if args.cmd == "pins":

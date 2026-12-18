@@ -6,6 +6,9 @@
 //! environment, never through argv or the webview.
 
 use serde::Serialize;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Serialize)]
@@ -95,9 +98,160 @@ pub fn dry_run_args(
     args
 }
 
+/// Build the argv for a repository-wide sweep. Global flags must precede the
+/// subcommand; `--limit` belongs to `sweep`.
+pub fn sweep_args(
+    engine_args: &[String],
+    repo: &str,
+    limit: u32,
+    workspace: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = engine_args.to_vec();
+    args.push("--dry-run".into());
+    if let Some(workspace) = workspace.map(str::trim).filter(|w| !w.is_empty()) {
+        args.push("--workspace".into());
+        args.push(workspace.to_string());
+    }
+    args.push("sweep".into());
+    args.push(repo.to_string());
+    args.push("--limit".into());
+    args.push(limit.to_string());
+    args
+}
+
+fn llm_check_args(engine_args: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = engine_args.to_vec();
+    args.push("llm-check".into());
+    args
+}
+
 #[tauri::command]
 pub async fn dry_run_review(args: DryRunArgs, token: &str) -> Result<RunOutputDto, String> {
     run_engine(args, token).await
+}
+
+pub async fn sweep_review(
+    engine: &str,
+    engine_args: &[String],
+    repo: &str,
+    limit: u32,
+    workspace: Option<&str>,
+    llm: &LlmSettings,
+    token: &str,
+) -> Result<RunOutputDto, String> {
+    if engine.trim().is_empty() {
+        return Err("Enter the engine command, for example apsis.".into());
+    }
+    if repo.trim().is_empty() {
+        return Err("Repository is empty.".into());
+    }
+    run_engine_command(
+        engine,
+        sweep_args(engine_args, repo, limit, workspace),
+        llm,
+        Some(token),
+    )
+    .await
+}
+
+pub async fn llm_check(
+    engine: &str,
+    engine_args: &[String],
+    llm: &LlmSettings,
+) -> Result<RunOutputDto, String> {
+    if engine.trim().is_empty() {
+        return Err("Enter the engine command, for example apsis.".into());
+    }
+    run_engine_command(engine, llm_check_args(engine_args), llm, None).await
+}
+
+fn find_in_path(command: &str) -> Option<String> {
+    let path = env::var_os("PATH")?;
+    for dir in env::split_paths(&path) {
+        let candidate = dir.join(command);
+        if candidate.is_file() {
+            return Some(candidate.display().to_string());
+        }
+        if cfg!(windows) {
+            for ext in ["exe", "cmd", "bat", "ps1"] {
+                let candidate = dir.join(format!("{command}.{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate.display().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn engine_candidates(command: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let name = if command.to_lowercase().ends_with(suffix) {
+        command.to_string()
+    } else {
+        format!("{command}{suffix}")
+    };
+
+    if cfg!(windows) {
+        if let Some(local) = env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            let python = local.join("Programs/Python");
+            if let Ok(entries) = fs::read_dir(&python) {
+                for entry in entries.flatten() {
+                    out.push(entry.path().join("Scripts").join(&name));
+                }
+            }
+            out.push(local.join("Programs/Python/Python313/Scripts").join(&name));
+        }
+        if let Some(appdata) = env::var_os("APPDATA") {
+            out.push(PathBuf::from(appdata).join("Python/Scripts").join(&name));
+        }
+        if let Some(profile) = env::var_os("USERPROFILE") {
+            out.push(PathBuf::from(profile).join(".local/bin").join(&name));
+        }
+        if let Ok(exe) = env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                out.push(dir.join("engine").join(&name));
+                out.push(dir.join(&name));
+                out.push(dir.join("../engine").join(&name));
+            }
+        }
+    } else {
+        if let Some(profile) = env::var_os("HOME") {
+            out.push(PathBuf::from(profile).join(".local/bin").join(command));
+        }
+        out.push(PathBuf::from("/usr/local/bin").join(command));
+        out.push(PathBuf::from("/opt/homebrew/bin").join(command));
+    }
+    out
+}
+
+/// Resolve a user-facing engine command to an existing executable. Tauri
+/// processes often inherit a smaller PATH than an interactive shell, so a
+/// `pip install --user` or `uv tool install` binary in a standard location is
+/// accepted too.
+pub fn resolve_engine(command: &str) -> Result<String, String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("Enter the engine command, for example apsis.".into());
+    }
+    if Path::new(trimmed).is_file() {
+        return Ok(trimmed.to_string());
+    }
+    if let Some(found) = find_in_path(trimmed) {
+        return Ok(found);
+    }
+    for candidate in engine_candidates(trimmed) {
+        if candidate.is_file() {
+            return Ok(candidate.display().to_string());
+        }
+    }
+    Err(format!(
+        "could not start engine '{trimmed}': program not found. Install the engine with `pip install .` \
+         or `uv tool install .`, or set Engine to the full path to apsis (for example a virtualenv's \
+         Scripts/apsis.exe)."
+    ))
 }
 
 async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, String> {
@@ -110,18 +264,37 @@ async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, Strin
         return Err("Repository is empty.".into());
     }
 
-    let mut command = tokio::process::Command::new(engine);
-    command
-        .args(dry_run_args(
+    run_engine_command(
+        engine,
+        dry_run_args(
             &args.engine_args,
             repo,
             args.number,
             args.workspace.as_deref(),
-        ))
-        .env("GITHUB_TOKEN", token)
+        ),
+        &args.llm,
+        Some(token),
+    )
+    .await
+}
+
+async fn run_engine_command(
+    engine: &str,
+    args: Vec<String>,
+    llm: &LlmSettings,
+    token: Option<&str>,
+) -> Result<RunOutputDto, String> {
+    let engine = resolve_engine(engine)?;
+
+    let mut command = tokio::process::Command::new(&engine);
+    command.args(args);
+    if let Some(token) = token {
+        command.env("GITHUB_TOKEN", token);
+    }
+    command
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    apply_llm_env(&mut command, &args.llm);
+    apply_llm_env(&mut command, llm);
 
     let output = tokio::time::timeout(Duration::from_secs(600), command.output())
         .await
@@ -172,6 +345,35 @@ mod tests {
             dry_run_args(&[], "o/r", 7, Some("C:/repo")),
             ["--dry-run", "--workspace", "C:/repo", "review", "o/r", "7"]
         );
+    }
+
+    #[test]
+    fn sweep_args_put_global_flags_before_the_subcommand() {
+        assert_eq!(
+            sweep_args(&["run".into(), "apsis".into()], "o/r", 5, None),
+            ["run", "apsis", "--dry-run", "sweep", "o/r", "--limit", "5"]
+        );
+        assert_eq!(
+            sweep_args(&[], "o/r", 3, Some("C:/repo")),
+            [
+                "--dry-run",
+                "--workspace",
+                "C:/repo",
+                "sweep",
+                "o/r",
+                "--limit",
+                "3"
+            ]
+        );
+    }
+
+    #[test]
+    fn llm_check_appends_the_subcommand() {
+        assert_eq!(
+            llm_check_args(&["run".into(), "apsis".into()]),
+            ["run", "apsis", "llm-check"]
+        );
+        assert_eq!(llm_check_args(&[]), ["llm-check"]);
     }
 
     #[test]

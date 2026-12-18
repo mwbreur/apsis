@@ -8,8 +8,9 @@ Apsis pre-reviews GitHub pull requests on any repository. It finds problems, the
 ## Apsis Console
 
 A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests
-and running `apsis review --dry-run`. It never writes to GitHub; the Python engine
-remains the only writer. See [gui/README.md](gui/README.md) for run/auth notes.
+and running `apsis review --dry-run` or a repository-wide `apsis sweep --dry-run`. It
+never writes to GitHub; the Python engine remains the only writer. See
+[gui/README.md](gui/README.md) for run/auth notes.
 
 ![Apsis Console banner](gui/banner.png)
 
@@ -145,6 +146,13 @@ Scan the backlog and write a report:
 
 ```bash
 apsis --dry-run sweep OWNER/REPO --limit 50 --report backlog.md
+```
+
+Test the configured LLM endpoint with a tiny JSON completion (read-only, no GitHub
+token, no writes):
+
+```bash
+apsis llm-check
 ```
 
 To also run linters and fixers, pass a clone of the repo:

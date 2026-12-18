@@ -14,6 +14,7 @@ export type CheckState =
 
 export interface AccountDto {
   login: string;
+  avatarUrl?: string;
 }
 
 export interface RepoDto {
@@ -147,6 +148,8 @@ export const api = {
     invoke<PrDto[]>('list_prs', { owner, name, limit }),
   pr: (owner: string, name: string, number: number) =>
     invoke<PrDetailDto>('get_pr', { owner, name, number }),
+  locateEngine: (engine: string) => invoke<string>('locate_engine', { engine }),
+  openExternal: (url: string) => invoke<void>('open_external', { url }),
   dryRun: (
     repo: string,
     number: number,
@@ -154,7 +157,20 @@ export const api = {
     engine: string,
     engineArgs: string[],
     llm: LlmSettings
-  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm })
+  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm }),
+  testLlmConnection: (
+    engine: string,
+    engineArgs: string[],
+    llm: LlmSettings
+  ) => invoke<RunOutputDto>('test_llm_connection', { engine, engineArgs, llm }),
+  sweep: (
+    repo: string,
+    limit: number,
+    workspace: string | null,
+    engine: string,
+    engineArgs: string[],
+    llm: LlmSettings
+  ) => invoke<RunOutputDto>('sweep', { repo, limit, workspace, engine, engineArgs, llm })
 };
 
 export function errorMessage(err: unknown): string {

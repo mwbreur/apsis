@@ -38,7 +38,11 @@
 
     <div class="account">
       {#if app.account}
-        <span class="avatar">{app.account.login.slice(0, 1).toUpperCase()}</span>
+        {#if app.account.avatarUrl}
+          <img class="avatar" src={app.account.avatarUrl} alt="" />
+        {:else}
+          <span class="avatar">{app.account.login.slice(0, 1).toUpperCase()}</span>
+        {/if}
         <span class="login">{app.account.login}</span>
         {#if app.demo}<span class="badge demo">demo</span>{/if}
         <button class="ghost" onclick={() => void app.logout()}>Sign out</button>
@@ -220,7 +224,7 @@
                 <div class="muted small mono">{app.selectedRepo}</div>
                 <h2>#{app.detail.number} {app.detail.title}</h2>
               </div>
-              <button class="ghost small" onclick={() => open(app.detail!.url)}>Open on GitHub</button>
+              <button class="ghost small" onclick={() => void app.openDetail(app.detail!.url)}>Open on GitHub</button>
             </div>
 
             <div class="detail-meta">
@@ -273,7 +277,7 @@
             <section class="block">
               <div class="block-head">
                 <h3>LLM server</h3>
-                <span class="muted small">used by dry run</span>
+                <span class="muted small">used by dry run and repository check</span>
               </div>
 
               <div class="dryrun-grid">
@@ -317,8 +321,11 @@
               </div>
 
               <div class="settings-actions">
-                <button class="small" onclick={() => app.saveLlmSettings()}>Save settings</button>
+                <button class="small" onclick={() => void app.saveLlmSettings()}>Save settings</button>
                 <button class="small" onclick={() => void app.saveLlmApiKey()}>Save API key</button>
+                <button class="small" onclick={() => void app.testLlmConnection()} disabled={app.llmTestRunning}>
+                  {app.llmTestRunning ? 'Testing…' : 'Test connection'}
+                </button>
                 {#if app.llmApiKeySaved}
                   <button class="small" onclick={() => void app.clearLlmApiKey()}>Remove saved key</button>
                 {/if}
@@ -330,9 +337,22 @@
                 <div class="banner error"><span>{app.settingsError}</span></div>
               {/if}
 
+              {#if app.llmTestError}
+                <div class="banner error"><span>{app.llmTestError}</span></div>
+              {/if}
+
+              {#if app.llmTestRunning}
+                <div class="skeleton"></div>
+              {:else if app.llmTestOutput}
+                <div class="dryrun-meta">
+                  exit {app.llmTestOutput.exitCode ?? '—'} · stdout {app.llmTestOutput.stdout.length} chars · stderr {app.llmTestOutput.stderr.length} chars
+                </div>
+                <pre class="dryrun-output llm-test-output">{app.llmTestOutput.stdout}{app.llmTestOutput.stderr ? `\n--- stderr ---\n${app.llmTestOutput.stderr}` : ''}</pre>
+              {/if}
+
               <p class="muted small">
                 The API key is stored in the OS keyring, never in localStorage. The engine receives it
-                only as an environment variable for the dry run.
+                only as an environment variable for the dry run and repository check.
               </p>
             </section>
 
@@ -361,9 +381,23 @@
                 {app.dryRunRunning ? 'Running engine…' : 'Run dry run'}
               </button>
 
+              <div class="settings-actions">
+                <button class="small" onclick={() => void app.locateEngine()} disabled={app.engineLocating}>
+                  {app.engineLocating ? 'Locating…' : 'Locate engine'}
+                </button>
+                {#if app.engineError}<div class="banner error"><span>{app.engineError}</span></div>{/if}
+              </div>
+
               {#if app.dryRunError}
                 <div class="banner error"><span>{app.dryRunError}</span></div>
               {/if}
+
+              <p class="muted small">
+                If <code>apsis</code> is not on PATH, click <strong>Locate engine</strong>. If that
+                fails, install it with <code>pip install .</code> or
+                <code>uv tool install .</code>, or paste the full path to
+                <code>apsis.exe</code> in the Engine field.
+              </p>
 
               {#if app.dryRunRunning}
                 <div class="skeleton dryrun-running"></div>
@@ -379,6 +413,42 @@
                   variables; the API key comes from the OS keyring. Set the engine/args above if
                   it is not on PATH (for example <code>uv</code> with args <code>run apsis</code>
                   from the apsis checkout).
+                </p>
+              {/if}
+            </section>
+
+            <section class="block">
+              <div class="block-head">
+                <h3>Repository check</h3>
+                <span class="muted small">open PRs · dry run</span>
+              </div>
+
+              <div class="dryrun-grid">
+                <label class="field">
+                  <span>Max pull requests</span>
+                  <input type="number" min="1" max="100" bind:value={app.repoLimit} />
+                </label>
+              </div>
+
+              <button class="primary small" disabled={app.checkRepoRunning} onclick={() => void app.checkRepository()}>
+                {app.checkRepoRunning ? 'Checking repository…' : 'Check repository'}
+              </button>
+
+              {#if app.checkRepoError}
+                <div class="banner error"><span>{app.checkRepoError}</span></div>
+              {/if}
+
+              {#if app.checkRepoRunning}
+                <div class="skeleton dryrun-running"></div>
+              {:else if app.checkRepoOutput}
+                <div class="dryrun-meta">
+                  exit {app.checkRepoOutput.exitCode ?? '—'} · stdout {app.checkRepoOutput.stdout.length} chars · stderr {app.checkRepoOutput.stderr.length} chars
+                </div>
+                <pre class="dryrun-output">{app.checkRepoOutput.stdout}{app.checkRepoOutput.stderr ? `\n--- stderr ---\n${app.checkRepoOutput.stderr}` : ''}</pre>
+              {:else}
+                <p class="muted small">
+                  Runs <code>apsis --dry-run sweep OWNER/REPO --limit N</code> with the token and LLM
+                  settings. It reviews open pull requests without writing comments, labels, or commits.
                 </p>
               {/if}
             </section>
@@ -468,10 +538,12 @@
     border-radius: 50%;
     display: inline-grid;
     place-items: center;
+    overflow: hidden;
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 12px;
     font-weight: 700;
+    object-fit: cover;
   }
 
   .login {

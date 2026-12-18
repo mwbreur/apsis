@@ -4,11 +4,12 @@
 
 A read-only desktop console for GitHub repositories, intended as the front end for
 Apsis (this repo's pull-request pre-review bot). It lists repositories and open pull
-requests, shows CI/check state, and opens a PR detail view.
+requests, shows CI/check state, and opens a PR detail view. It can also run a
+repository-wide LLM-backed sweep.
 
 The app does **not** write to GitHub. No comments, labels, statuses, or commits. The
 Python `apsis` engine remains the only writer; the console can run
-`apsis review --dry-run` and show exactly what would be posted.
+`apsis review --dry-run` or `apsis sweep --dry-run` and show exactly what would happen.
 
 ## Design
 
@@ -88,8 +89,8 @@ runs and their source.
 
 - `npm run check` — 0 errors, 0 warnings
 - `npm run build` — static build in `build/`
-- `cargo test` — 7 unit tests (mergeable mapping, check summary, dry-run argv,
-  engine token/argv/LLM environment execution) plus the live API test
+- `cargo test` — 9 unit tests (mergeable mapping, check summary, dry-run/sweep argv,
+  engine token/argv/LLM environment execution, llm-check argv) plus the live API test
 - `cargo test --test github_read` — passes against the real GitHub API
 - Demo UI: 3 repositories, 4 PRs for `apsis`, 2 for `ValkyrieSSH`; selecting a PR
   renders the detail panel (header, metadata, checks, runs, description, labels)
@@ -110,6 +111,8 @@ keyring in Rust and passed to the child via `GITHUB_TOKEN` in the environment �
 argv and never the webview. `--dry-run` makes the engine log writes instead of performing them.
 
 - Engine/args: set `apsis`, or `uv` with args `run apsis` if the CLI is not on PATH.
+  A bare `apsis` is also looked up in standard pip/uv tool locations; if it cannot be
+  found, click **Locate engine** or paste the full path to `apsis.exe`.
 - Workspace: optional. With a clean clone of the base repo, the engine can run the repo's
   linters and show full analysis. Without one, deterministic checks still run and the result
   is typically "waiting for lint results".
@@ -138,6 +141,25 @@ localStorage so they persist between launches. The engine receives non-secret se
 fields do not override the repo config. The engine still runs with `--dry-run`, so no
 comments, labels, statuses, or commits are written.
 
+### LLM connection test and repository check
+
+**Test connection** runs a read-only `apsis llm-check` with the same server URL, provider,
+models, temperature and API key. It sends one tiny JSON completion, so it verifies
+connectivity, auth, and that the model responds without reviewing code. It needs no
+GitHub token and writes nothing.
+
+**Check repository** runs `apsis --dry-run sweep OWNER/REPO --limit N` (default limit 20,
+max 100) with the same LLM settings and token. It reviews open pull requests and prints
+the engine's report in the panel; it does not post comments, labels, statuses, or commits.
+Set **Workspace clone** to a clean base-repo checkout if you want linters to run; without
+one, results are typically "waiting for lint results".
+
+The header avatar is loaded from GitHub's `/user` endpoint after login and falls back to
+the first letter of the login if the URL is unavailable.
+
+**Open on GitHub** hands the URL to the OS default browser through Rust (`opener`), so it
+is not swallowed by the webview's popup blocker. It accepts only `http`/`https` URLs.
+
 ## Real-world test checklist
 
 1. Install the NSIS build (or run `src-tauri/target/release/apsis-console.exe`).
@@ -146,11 +168,13 @@ comments, labels, statuses, or commits are written.
 3. Select a repository with an open PR and open it.
 4. Set Engine to `apsis` (or the full path from `where apsis`); leave args empty.
    If the engine is not on PATH, the dry run reports "could not start engine".
-5. Click **Run dry run**. Expected: engine stdout with the dry-run summary/status and
-   exit code 0. The app must not post comments, labels, or statuses.
-6. For lint analysis, set Workspace to a clean clone of the base repo. Without it,
-   the engine typically reports "waiting for lint results".
-7. On GitHub, confirm the PR has no new bot comment, status, or label from this run.
+5. Click **Test connection** with your LLM settings. Expected: `LLM connection OK`
+   and exit code 0; no GitHub token is used.
+6. Click **Check repository** for a selected repo. Expected: engine stdout from
+   `apsis --dry-run sweep` and exit code 0 (or a per-PR error visible in the output).
+7. Click **Run dry run** on a PR if you want a single-PR review. Expected: engine
+   stdout with the dry-run summary/status and exit code 0.
+8. On GitHub, confirm the PR/repo has no new bot comment, status, or label from any run.
 
 This build is read-only: there are no recheck/dispute/resolve/fix commands yet. It is
 ready for testing the read-only console and the dry-run bridge, not for automated fixes.
@@ -161,4 +185,5 @@ ready for testing the read-only console and the dry-run bridge, not for automate
    PR: recheck, dispute, resolve, ignore, ready, then fix/commit only after the push-token
    path is tested.
 2. Structured engine output (`apsis review --json`) or a small `apsisd`, plus SQLite history
-   per head SHA and a backlog/sweep view.
+   per head SHA and a structured backlog view (the repository check currently shows the
+   engine's sweep text output).
