@@ -8,19 +8,31 @@ pub mod engine;
 pub mod github;
 
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use github::{AccountDto, Api, PrDetailDto, PrDto, RepoDto};
 
+#[derive(Clone)]
+struct PendingDeviceAuth {
+    client_id: String,
+    device_code: String,
+    expires_at: u64,
+    interval: u64,
+}
+
 pub struct AppState {
     token: Mutex<Option<String>>,
+    pending_device: Mutex<Option<PendingDeviceAuth>>,
 }
 
 impl AppState {
     fn new() -> Self {
         Self {
             token: Mutex::new(None),
+            pending_device: Mutex::new(None),
         }
     }
 
