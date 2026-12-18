@@ -47,7 +47,9 @@ def git_repo(tmp_path, files: dict[str, str]):
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, newline="\n")
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)\n    subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=repo, check=True)\n    for cmd in (["git", "add", "."],
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=repo, check=True)
+    for cmd in (["git", "add", "."],
                 ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]):
         subprocess.run(cmd, cwd=repo, check=True)
     return str(repo)
