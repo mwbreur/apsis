@@ -1,0 +1,1100 @@
+<script lang="ts">
+  import '../app.css';
+  import { onMount } from 'svelte';
+  import { app } from '../lib/app.svelte';
+  import { timeAgo, type PrDto, type CheckState } from '../lib/api';
+
+  let token = $state('');
+
+  onMount(() => {
+    void app.init();
+  });
+
+  function open(url: string): void {
+    window.open(url, '_blank', 'noopener');
+  }
+
+  function mergeText(value: boolean | null): string {
+    if (value === true) return 'mergeable';
+    if (value === false) return 'conflicts';
+    return 'merge unknown';
+  }
+
+  function dot(state: CheckState): string {
+    return state;
+  }
+</script>
+
+<svelte:head><title>Orbit Console</title></svelte:head>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+        <ellipse cx="32" cy="32" rx="23" ry="9" fill="none" stroke="currentColor" stroke-width="4.2" transform="rotate(-28 32 32)" />
+        <ellipse cx="32" cy="32" rx="18" ry="7" fill="none" stroke="var(--accent)" stroke-width="2" stroke-opacity="0.6" transform="rotate(64 32 32)" />
+        <circle cx="32" cy="32" r="8" fill="currentColor" />
+        <circle cx="50" cy="17" r="4" fill="var(--accent)" />
+      </svg>
+      <div>
+        <strong>Orbit Console</strong>
+        <span>GitHub PR read-only</span>
+      </div>
+    </div>
+
+    <div class="account">
+      {#if app.account}
+        <span class="avatar">{app.account.login.slice(0, 1).toUpperCase()}</span>
+        <span class="login">{app.account.login}</span>
+        {#if app.demo}<span class="badge demo">demo</span>{/if}
+        <button class="ghost" onclick={() => void app.logout()}>Sign out</button>
+      {:else}
+        <span class="muted">Not signed in</span>
+      {/if}
+    </div>
+  </header>
+
+  {#if app.error}
+    <div class="banner error">
+      <span>{app.error}</span>
+      <button onclick={() => void app.init()}>Retry</button>
+    </div>
+  {/if}
+
+  {#if !app.account}
+    <main class="center">
+      <section class="card login">
+        <h1>Connect GitHub</h1>
+        <p class="muted">
+          Orbit Console reads repository and pull-request metadata, plus CI check results.
+          It does not post comments, labels, statuses, or commits. The token is stored in
+          your OS keychain and never sent to the webview.
+        </p>
+
+        <label class="field">
+          <span>Fine-grained personal access token</span>
+          <input
+            bind:value={token}
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="github_pat_…"
+            onkeydown={(event) => {
+              if (event.key === 'Enter' && token) void app.connect(token);
+            }}
+          />
+        </label>
+
+        <button class="primary" disabled={!token || app.busy} onclick={() => void app.connect(token)}>
+          {app.busy ? 'Connecting…' : 'Connect and load repositories'}
+        </button>
+
+        <ul class="fine">
+          <li><strong>Repository access</strong>: select the repositories you want to read.</li>
+          <li><strong>Permissions</strong>: Metadata (read), Contents (read), Pull requests (read), Issues (read), Checks (read), Commit statuses (read), Actions metadata (read).</li>
+          <li><strong>Not needed</strong>: write access, admin, or any scope that lets Orbit post to GitHub.</li>
+        </ul>
+
+        <p class="muted small">
+          A classic token with <code>repo</code> read-only works too, but grants more than this app needs.
+        </p>
+      </section>
+    </main>
+  {:else}
+    <main class="workspace" class:with-detail={app.selectedNumber !== null}>
+      <aside class="repos">
+        <div class="panel-head">
+          <h2>Repositories</h2>
+          <span class="count">{app.repos.length}</span>
+        </div>
+        <input class="search" bind:value={app.repoQuery} placeholder="Filter repositories" />
+        <div class="repo-list">
+          {#each app.filteredRepos as repo (repo.nameWithOwner)}
+            <button
+              class="repo"
+              class:active={app.selectedRepo === repo.nameWithOwner}
+              onclick={() => void app.selectRepo(repo.nameWithOwner)}
+            >
+              <span class="repo-name">{repo.nameWithOwner}</span>
+              <span class="repo-sub">
+                {repo.private ? 'private' : 'public'} · ★ {repo.stars} · {timeAgo(repo.updatedAt)}
+              </span>
+              {#if repo.description}<span class="repo-desc">{repo.description}</span>{/if}
+            </button>
+          {:else}
+            <p class="muted small">No repositories match that filter.</p>
+          {/each}
+        </div>
+      </aside>
+
+      <section class="prs">
+        <div class="panel-head row">
+          <div>
+            <h2>Pull requests</h2>
+            <span class="muted small">{app.selectedRepo ?? 'No repository selected'}</span>
+          </div>
+          <div class="head-actions">
+            {#if app.prsLoading}<span class="muted small">Loading…</span>{/if}
+            <button
+              class="ghost small"
+              disabled={app.prsLoading}
+              onclick={() => app.selectedRepo && void app.selectRepo(app.selectedRepo)}
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {#if app.prsError}
+          <div class="banner error">
+            <span>{app.prsError}</span>
+            <button onclick={() => app.selectedRepo && void app.selectRepo(app.selectedRepo)}>Retry</button>
+          </div>
+        {:else if app.prsLoading}
+          <div class="pr-list">
+            {#each Array(6) as _}
+              <div class="pr skeleton">
+                <span class="dot skeleton-dot"></span>
+                <span class="pr-body">
+                  <span class="line w70"></span>
+                  <span class="line w40"></span>
+                </span>
+              </div>
+            {/each}
+          </div>
+        {:else if app.prs.length === 0}
+          <div class="empty">No open pull requests in this repository.</div>
+        {:else}
+          <div class="pr-list">
+            {#each app.prs as pr (pr.number)}
+              <button
+                class="pr"
+                class:active={app.selectedNumber === pr.number}
+                onclick={() => void app.selectPr(pr)}
+              >
+                <span class="dot {dot(pr.checks)}"></span>
+                <span class="pr-body">
+                  <span class="pr-title">
+                    #{pr.number} {pr.title}
+                    {#if pr.draft}<span class="badge draft">draft</span>{/if}
+                  </span>
+                  <span class="pr-meta">
+                    {pr.author} · +{pr.additions} −{pr.deletions} · {pr.changedFiles} files · {timeAgo(pr.updatedAt)}
+                  </span>
+                </span>
+                <span class="pr-side">
+                  <span class="check-text {pr.checks}">{pr.checks}</span>
+                  <span class="merge" class:bad={pr.mergeable === false}>{mergeText(pr.mergeable)}</span>
+                  {#if pr.labels.length > 0}
+                    <span class="labels">
+                      {#each pr.labels.slice(0, 2) as label}
+                        <span class="label" style:background={'#' + label.color}>{label.name}</span>
+                      {/each}
+                    </span>
+                  {/if}
+                </span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </section>
+
+      {#if app.selectedNumber !== null}
+        <aside class="detail">
+          {#if app.detailLoading}
+            <div class="panel-head"><h2>Pull request</h2></div>
+            <div class="skeleton detail-skeleton">
+              <div class="line w80"></div>
+              <div class="line w50"></div>
+              <div class="line w90"></div>
+            </div>
+          {:else if app.detailError}
+            <div class="banner error">
+              <span>{app.detailError}</span>
+              <button
+                onclick={() => {
+                  const pr = app.prs.find((item: PrDto) => item.number === app.selectedNumber);
+                  if (pr) void app.selectPr(pr);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          {:else if app.detail}
+            <div class="detail-head">
+              <div>
+                <div class="muted small mono">{app.selectedRepo}</div>
+                <h2>#{app.detail.number} {app.detail.title}</h2>
+              </div>
+              <button class="ghost small" onclick={() => open(app.detail!.url)}>Open on GitHub</button>
+            </div>
+
+            <div class="detail-meta">
+              <span>{app.detail.author}</span>
+              <span>{app.detail.baseRef} ← {app.detail.headRef}</span>
+              <span>+{app.detail.additions} −{app.detail.deletions}</span>
+              <span>{app.detail.changedFiles} files</span>
+              {#if app.detail.draft}<span class="badge draft">draft</span>{/if}
+              {#if app.detail.mergeable === false}
+                <span class="badge warn">conflicts</span>
+              {:else if app.detail.mergeable === true}
+                <span class="badge ok">mergeable</span>
+              {:else}
+                <span class="badge">merge unknown</span>
+              {/if}
+            </div>
+
+            <section class="block">
+              <div class="block-head">
+                <h3>Checks</h3>
+                <span class="muted small">
+                  {app.detail.checks.total} · source: {app.detail.checks.source}
+                </span>
+              </div>
+              <div class="check-summary">
+                <span class="dot big {dot(app.detail.checks.state)}"></span>
+                <div>
+                  <strong>{app.detail.checks.state}</strong>
+                  <div class="muted small">
+                    {app.detail.checks.succeeded} passing · {app.detail.checks.failed} failing · {app.detail.checks.pending} pending
+                  </div>
+                </div>
+              </div>
+              <div class="runs">
+                {#each app.detail.checkRuns as run (run.name + '|' + run.kind)}
+                  <div class="run">
+                    <span class="dot {dot(run.state)}"></span>
+                    <span class="run-name">{run.name}</span>
+                    <span class="run-kind">{run.kind}</span>
+                    {#if run.url}
+                      <a href={run.url} target="_blank" rel="noreferrer" class="muted small">details</a>
+                    {/if}
+                  </div>
+                {:else}
+                  <p class="muted small">No check runs reported for this commit.</p>
+                {/each}
+              </div>
+            </section>
+
+            <section class="block">
+              <div class="block-head">
+                <h3>Dry run</h3>
+                <span class="muted small">writes nothing</span>
+              </div>
+
+              <div class="dryrun-grid">
+                <label class="field wide">
+                  <span>Workspace clone (optional)</span>
+                  <input bind:value={app.workspace} placeholder="C:\path\to\base\repo" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Engine</span>
+                  <input bind:value={app.engine} placeholder="orbit" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Engine args</span>
+                  <input bind:value={app.engineArgsText} placeholder="run orbit" spellcheck="false" />
+                </label>
+              </div>
+
+              <button class="primary small" disabled={app.dryRunRunning} onclick={() => void app.runDryRun()}>
+                {app.dryRunRunning ? 'Running engine…' : 'Run dry run'}
+              </button>
+
+              {#if app.dryRunError}
+                <div class="banner error"><span>{app.dryRunError}</span></div>
+              {/if}
+
+              {#if app.dryRunRunning}
+                <div class="skeleton dryrun-running"></div>
+              {:else if app.dryRunOutput}
+                <div class="dryrun-meta">
+                  exit {app.dryRunOutput.exitCode ?? '—'} · stdout {app.dryRunOutput.stdout.length} chars · stderr {app.dryRunOutput.stderr.length} chars
+                </div>
+                <pre class="dryrun-output">{app.dryRunOutput.stdout}{app.dryRunOutput.stderr ? `\n--- stderr ---\n${app.dryRunOutput.stderr}` : ''}</pre>
+              {:else}
+                <p class="muted small">
+                  Runs <code>orbit --dry-run review OWNER/REPO NUMBER</code> with the token in the child
+                  environment. Set the engine/args above if it is not on PATH (for example
+                  <code>uv</code> with args <code>run orbit</code> from the apsis checkout).
+                </p>
+              {/if}
+            </section>
+
+            {#if app.detail.body}
+              <section class="block">
+                <h3>Description</h3>
+                <pre class="body">{app.detail.body}</pre>
+              </section>
+            {/if}
+
+            {#if app.detail.labels.length > 0}
+              <section class="block">
+                <h3>Labels</h3>
+                <div class="labels">
+                  {#each app.detail.labels as label}
+                    <span class="label" style:background={'#' + label.color}>{label.name}</span>
+                  {/each}
+                </div>
+              </section>
+            {/if}
+          {/if}
+        </aside>
+      {/if}
+    </main>
+  {/if}
+
+  {#if app.demo}
+    <footer class="demo-bar">
+      Demo mode: the app is running outside Tauri, so this data is synthetic and no token was used.
+    </footer>
+  {/if}
+</div>
+
+<style>
+  .shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .topbar {
+    height: 58px;
+    flex: 0 0 58px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(11, 15, 26, 0.92);
+    backdrop-filter: blur(12px);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+
+  .brand svg {
+    width: 30px;
+    height: 30px;
+    color: var(--accent);
+  }
+
+  .brand div {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+  }
+
+  .brand strong {
+    font-size: 15px;
+    letter-spacing: 0.01em;
+  }
+
+  .brand span {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .account {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13px;
+  }
+
+  .avatar {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: inline-grid;
+    place-items: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .login {
+    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .center {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 32px 20px;
+  }
+
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 282px minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .workspace.with-detail {
+    grid-template-columns: 282px minmax(0, 1fr) 390px;
+  }
+
+  .repos,
+  .prs,
+  .detail {
+    min-height: 0;
+    background: var(--bg);
+  }
+
+  .repos {
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 14px 12px;
+    gap: 10px;
+  }
+
+  .prs {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-right: 1px solid var(--border);
+  }
+
+  .detail {
+    border-left: 1px solid var(--border);
+    padding: 16px;
+    overflow-y: auto;
+  }
+
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .panel-head h2 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .panel-head.row {
+    align-items: flex-start;
+    padding: 16px 16px 10px;
+    display: grid;
+  }
+
+  .panel-head.row div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .count {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .search {
+    width: 100%;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: var(--fg);
+    font-size: 13px;
+    outline: none;
+  }
+
+  .search:focus {
+    border-color: var(--accent);
+  }
+
+  .repo-list {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-right: 2px;
+  }
+
+  .repo {
+    all: unset;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .repo:hover {
+    background: var(--panel);
+  }
+
+  .repo.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+
+  .repo-name {
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .repo-sub,
+  .pr-meta {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .repo-desc {
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pr-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 10px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pr {
+    all: unset;
+    display: grid;
+    grid-template-columns: 9px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: start;
+    padding: 11px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+
+  .pr:hover {
+    background: var(--panel);
+  }
+
+  .pr.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+
+  .pr.skeleton {
+    background: transparent;
+    cursor: default;
+  }
+
+  .pr-body {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .pr-title {
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pr-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    padding-top: 2px;
+  }
+
+  .check-text {
+    font-size: 11px;
+    text-transform: capitalize;
+    min-width: 58px;
+    text-align: right;
+  }
+
+  .check-text.success { color: var(--ok); }
+  .check-text.failure { color: var(--bad); }
+  .check-text.pending { color: var(--warn); }
+  .check-text.neutral, .check-text.skipped { color: var(--muted); }
+
+  .merge {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .merge.bad {
+    color: var(--bad);
+  }
+
+  .labels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+
+  .label {
+    font-size: 10px;
+    font-weight: 600;
+    color: #fff;
+    padding: 1px 6px;
+    border-radius: 999px;
+    opacity: 0.9;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+    background: var(--muted);
+    flex: 0 0 auto;
+    margin-top: 4px;
+  }
+
+  .dot.success { background: var(--ok); }
+  .dot.failure { background: var(--bad); }
+  .dot.pending { background: var(--warn); }
+  .dot.neutral, .dot.skipped { background: var(--muted); }
+  .dot.expected, .dot.unknown { background: var(--muted); opacity: 0.65; }
+
+  .dot.big {
+    width: 12px;
+    height: 12px;
+    margin-top: 3px;
+  }
+
+  .detail-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: flex-start;
+    margin-bottom: 8px;
+  }
+
+  .detail-head h2 {
+    font-size: 16px;
+    line-height: 1.25;
+    margin: 4px 0 0;
+  }
+
+  .detail-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    font-size: 11px;
+    color: var(--muted);
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .block {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .block:last-child {
+    border-bottom: 0;
+  }
+
+  .block-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  h3 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+    font-weight: 600;
+    margin: 0 0 10px;
+  }
+
+  .check-summary {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    margin-bottom: 8px;
+  }
+
+  .check-summary strong {
+    text-transform: capitalize;
+  }
+
+  .runs {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .run {
+    display: grid;
+    grid-template-columns: 9px minmax(0, 1fr) auto auto;
+    gap: 8px;
+    align-items: center;
+    padding: 7px 8px;
+    border-radius: 7px;
+    font-size: 12px;
+  }
+
+  .run:hover {
+    background: var(--panel);
+  }
+
+  .run-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .run-kind {
+    font-size: 10px;
+    color: var(--muted);
+    text-transform: capitalize;
+  }
+
+  .body {
+    margin: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 12px;
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 360px;
+    overflow: auto;
+  }
+
+  .banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 12px 16px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    font-size: 12px;
+    border: 1px solid;
+  }
+
+  .banner.error {
+    background: var(--bad-soft);
+    border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+    color: var(--bad);
+  }
+
+  .empty {
+    margin: 40px auto;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .center .card {
+    width: min(520px, 100%);
+  }
+
+  .login {
+    padding: 28px;
+  }
+
+  .login h1 {
+    font-size: 22px;
+    margin: 0 0 8px;
+  }
+
+  .login > p {
+    font-size: 13px;
+    color: var(--muted);
+    margin: 0 0 18px;
+    line-height: 1.5;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .field span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .field input {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 11px 12px;
+    color: var(--fg);
+    font-size: 13px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    outline: none;
+  }
+
+  .field input:focus {
+    border-color: var(--accent);
+  }
+
+  .primary {
+    width: 100%;
+    background: var(--accent);
+    color: #06111d;
+    border: 0;
+    border-radius: 9px;
+    padding: 11px 14px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .primary:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .fine {
+    margin: 18px 0 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.55;
+  }
+
+  .fine li {
+    margin: 4px 0;
+  }
+
+  .small {
+    font-size: 11px;
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 4px;
+  }
+
+  .ghost {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--fg);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .ghost:hover {
+    border-color: var(--accent);
+  }
+
+  .ghost.small {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .ghost:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .badge {
+    font-size: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 1px 7px;
+    margin-left: 6px;
+    text-transform: capitalize;
+  }
+
+  .badge.draft {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .badge.ok {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  }
+
+  .badge.warn {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  }
+
+  .badge.demo {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--warn);
+  }
+
+  .skeleton {
+    background: linear-gradient(90deg, var(--panel) 25%, #161d31 50%, var(--panel) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.2s infinite;
+  }
+
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+
+  .line {
+    height: 10px;
+    border-radius: 4px;
+    background: var(--panel);
+  }
+
+  .line.w40 { width: 40%; }
+  .line.w50 { width: 50%; }
+  .line.w70 { width: 70%; }
+  .line.w80 { width: 80%; }
+  .line.w90 { width: 90%; }
+
+  .pr.skeleton {
+    border: 0;
+  }
+
+  .skeleton-dot {
+    background: var(--panel);
+    animation: none;
+  }
+
+  .detail-skeleton {
+    padding: 16px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .dryrun-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+
+  .dryrun-grid .field {
+    margin: 0;
+  }
+
+  .dryrun-grid .field.wide {
+    grid-column: 1 / -1;
+  }
+
+  .dryrun-grid .field input {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .primary.small {
+    width: auto;
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+
+  .dryrun-meta {
+    margin: 10px 0 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .dryrun-output {
+    margin: 0;
+    max-height: 320px;
+    overflow: auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 12px;
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .dryrun-running {
+    height: 64px;
+  }
+
+  .demo-bar {
+    border-top: 1px solid var(--border);
+    padding: 8px 16px;
+    font-size: 11px;
+    color: var(--warn);
+    background: var(--bg);
+  }
+
+  @media (max-width: 1100px) {
+    .workspace.with-detail {
+      grid-template-columns: 240px minmax(0, 1fr);
+    }
+
+    .detail {
+      display: none;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .workspace {
+      grid-template-columns: 1fr;
+    }
+
+    .repos {
+      display: none;
+    }
+  }
+</style>

@@ -1,0 +1,251 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #151c26;
+      }
+      body {
+        margin: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: #151c26;
+        font-family: "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+      }
+      body {
+        position: relative;
+        color: #e6e9ef;
+        background:
+          radial-gradient(900px 420px at 88% 12%, rgba(39, 198, 243, 0.16), transparent 62%),
+          radial-gradient(800px 420px at 4% 96%, rgba(66, 155, 244, 0.13), transparent 64%),
+          linear-gradient(135deg, #151c26 0%, #171e2b 55%, #131a25 100%);
+      }
+      .bg {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        background: #151c26;
+      }
+      .grid {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        opacity: 0.28;
+        background-image:
+          linear-gradient(rgba(230, 233, 239, 0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(230, 233, 239, 0.045) 1px, transparent 1px);
+        background-size: 40px 40px;
+        mask-image: radial-gradient(circle at 70% 45%, black, transparent 72%);
+      }
+      .copy {
+        position: absolute;
+        left: 62px;
+        top: 74px;
+        width: 540px;
+        z-index: 1;
+      }
+      .mark {
+        width: 82px;
+        height: 82px;
+        display: block;
+        filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.45));
+      }
+      h1 {
+        margin: 18px 0 6px;
+        font-size: 42px;
+        line-height: 1.02;
+        letter-spacing: -0.035em;
+        font-weight: 680;
+      }
+      .accent {
+        color: #27c6f3;
+      }
+      p {
+        margin: 12px 0 0;
+        max-width: 470px;
+        font-size: 17px;
+        line-height: 1.45;
+        color: #9aa4b8;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 20px;
+        padding: 7px 12px;
+        border: 1px solid #2a3348;
+        border-radius: 999px;
+        background: rgba(27, 34, 54, 0.72);
+        font-size: 12.5px;
+        color: #b9c2d4;
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #4ade80;
+        box-shadow: 0 0 12px rgba(74, 222, 128, 0.8);
+      }
+      .mock {
+        position: absolute;
+        right: 58px;
+        top: 66px;
+        width: 468px;
+        height: 268px;
+        z-index: 1;
+        box-sizing: border-box;
+        padding: 14px;
+        border: 1px solid #2a3348;
+        border-radius: 18px;
+        background: linear-gradient(180deg, rgba(27, 34, 54, 0.96), rgba(21, 28, 38, 0.96));
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+      }
+      .bar {
+        height: 30px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 4px 10px;
+        border-bottom: 1px solid #263049;
+      }
+      .bar i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #2a3348;
+      }
+      .bar i:first-child { background: #27c6f3; }
+      .body {
+        display: flex;
+        gap: 12px;
+        padding-top: 12px;
+      }
+      .side {
+        width: 62px;
+        flex: 0 0 62px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .side span {
+        height: 8px;
+        border-radius: 4px;
+        background: #263049;
+      }
+      .side span:nth-child(1) { background: #27c6f3; opacity: 0.8; }
+      .main {
+        flex: 1;
+        min-width: 0;
+      }
+      .metrics {
+        display: flex;
+        gap: 8px;
+      }
+      .metric {
+        flex: 1;
+        padding: 9px 10px;
+        border: 1px solid #263049;
+        border-radius: 9px;
+        background: rgba(21, 28, 38, 0.7);
+      }
+      .metric small {
+        display: block;
+        margin-bottom: 5px;
+        font-size: 8.5px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #7f8ba3;
+      }
+      .metric b {
+        font-size: 14px;
+        font-weight: 650;
+        color: #e6e9ef;
+      }
+      .chart {
+        margin-top: 10px;
+        height: 126px;
+        border: 1px solid #263049;
+        border-radius: 10px;
+        background: rgba(15, 21, 32, 0.55);
+        padding: 6px;
+      }
+      .chart svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .lines {
+        margin-top: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .lines div {
+        height: 7px;
+        border-radius: 4px;
+        background: #263049;
+      }
+      .lines div:nth-child(1) { width: 92%; background: #2b405c; }
+      .lines div:nth-child(2) { width: 76%; }
+      .lines div:nth-child(3) { width: 84%; }
+    </style>
+  </head>
+  <body>
+    <div class="bg"></div>
+    <div class="grid"></div>
+
+    <div class="copy">
+      <svg class="mark" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <ellipse cx="32" cy="32" rx="23" ry="9" stroke="#27c6f3" stroke-width="3.1" transform="rotate(-28 32 32)" />
+        <ellipse cx="32" cy="32" rx="18" ry="7" stroke="#429bf4" stroke-width="1.6" stroke-opacity="0.55" transform="rotate(64 32 32)" />
+        <circle cx="32" cy="32" r="6.6" fill="#e6e9ef" />
+        <circle cx="50" cy="17" r="3.6" fill="#429bf4" />
+      </svg>
+      <h1>Orbit <span class="accent">Console</span></h1>
+      <p>GitHub pull-request pre-reviews, findings, and dry runs in one local desktop console.</p>
+      <span class="pill"><span class="dot"></span> Read-only by default · engine-backed dry runs</span>
+    </div>
+
+    <div class="mock">
+      <div class="bar"><i></i><i></i><i></i></div>
+      <div class="body">
+        <div class="side">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="main">
+          <div class="metrics">
+            <div class="metric"><small>Open PRs</b>42</small></div>
+            <div class="metric"><small>Needs work</b>7</small></div>
+            <div class="metric"><small>Ready</b>31</small></div>
+          </div>
+          <div class="chart">
+            <svg viewBox="0 0 400 120" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#27c6f3" stop-opacity="0.28" />
+                  <stop offset="100%" stop-color="#27c6f3" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M0 92 C35 74 55 96 92 72 S150 38 190 60 S248 28 290 48 S350 22 400 14"
+                fill="none" stroke="#27c6f3" stroke-width="3" stroke-linecap="round"
+              />
+              <path
+                d="M0 92 C35 74 55 96 92 72 S150 38 190 60 S248 28 290 48 S350 22 400 14 L400 120 L0 120 Z"
+                fill="url(#fill)"
+              />
+              <circle cx="290" cy="48" r="4" fill="#429bf4" />
+            </svg>
+          </div>
+          <div class="lines"><div></div><div></div><div></div></div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

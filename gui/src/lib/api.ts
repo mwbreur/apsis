@@ -1,0 +1,144 @@
+// Typed Tauri commands. The token lives in the OS keyring and is never passed
+// through the webview; every command loads it inside Rust.
+
+import { invoke } from '@tauri-apps/api/core';
+
+export type CheckState =
+  | 'success'
+  | 'failure'
+  | 'pending'
+  | 'expected'
+  | 'neutral'
+  | 'skipped'
+  | 'unknown';
+
+export interface AccountDto {
+  login: string;
+}
+
+export interface RepoDto {
+  nameWithOwner: string;
+  name: string;
+  private: boolean;
+  stars: number;
+  updatedAt: string;
+  defaultBranch: string;
+  description: string | null;
+}
+
+export interface LabelDto {
+  name: string;
+  color: string;
+}
+
+export interface PrDto {
+  number: number;
+  title: string;
+  author: string;
+  draft: boolean;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  mergeable: boolean | null;
+  labels: LabelDto[];
+  checks: CheckState;
+  updatedAt: string;
+  url: string;
+  headRef: string;
+  baseRef: string;
+}
+
+export interface CheckRunDto {
+  name: string;
+  kind: 'check' | 'status';
+  state: CheckState;
+  url: string | null;
+}
+
+export interface CheckSummaryDto {
+  state: CheckState;
+  total: number;
+  succeeded: number;
+  failed: number;
+  pending: number;
+  source: string;
+}
+
+export interface RunOutputDto {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface PrDetailDto {
+  number: number;
+  title: string;
+  body: string | null;
+  author: string;
+  draft: boolean;
+  mergeable: boolean | null;
+  mergeableState: string | null;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  labels: LabelDto[];
+  headRef: string;
+  baseRef: string;
+  headSha: string;
+  checks: CheckSummaryDto;
+  checkRuns: CheckRunDto[];
+}
+
+export function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export const api = {
+  hasToken: () => invoke<boolean>('has_token'),
+  whoami: () => invoke<AccountDto>('whoami'),
+  saveToken: (token: string) => invoke<AccountDto>('save_token', { token }),
+  clearToken: () => invoke<void>('clear_token'),
+  repos: () => invoke<RepoDto[]>('list_repos'),
+  prs: (owner: string, name: string, limit = 30) =>
+    invoke<PrDto[]>('list_prs', { owner, name, limit }),
+  pr: (owner: string, name: string, number: number) =>
+    invoke<PrDetailDto>('get_pr', { owner, name, number }),
+  dryRun: (
+    repo: string,
+    number: number,
+    workspace: string | null,
+    engine: string,
+    engineArgs: string[]
+  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs })
+};
+
+export function errorMessage(err: unknown): string {
+  if (typeof err === 'string') return err;
+  if (err && typeof err === 'object' && 'message' in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return String(err);
+}
+
+export function timeAgo(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return iso;
+  const seconds = Math.max(1, Math.round((Date.now() - then) / 1000));
+  const units: [number, string][] = [
+    [31536000, 'y'],
+    [2592000, 'mo'],
+    [86400, 'd'],
+    [3600, 'h'],
+    [60, 'm']
+  ];
+  for (const [secondsInUnit, label] of units) {
+    if (seconds >= secondsInUnit) {
+      const value = Math.floor(seconds / secondsInUnit);
+      return `${value}${label} ago`;
+    }
+  }
+  return 'just now';
+}

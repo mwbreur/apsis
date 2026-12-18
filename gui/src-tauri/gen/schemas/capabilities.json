@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default permissions: read-only GitHub access from the Rust core","local":true,"windows":["main"],"permissions":["core:default"]}}
