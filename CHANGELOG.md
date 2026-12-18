@@ -12,7 +12,10 @@ All notable changes to Apsis are documented here.
 - Apsis brand assets from the supplied brand sheet: app icon, primary logo, and
   GitHub repository banner (`gui/icon.png`, `gui/static/logo.png`, `gui/banner.png`).
 - README screenshots and brand references for the console.
-- Rebuilt desktop installer as `Apsis Console_0.1.0_x64-setup.exe`.
+- Rebuilt desktop installer as `Apsis Console_0.0.1_x64-setup.exe`.
+- LLM settings panel in the console: server URL, provider, review/small models, temperature,
+  and API key. The API key is stored in the OS keyring; other settings persist in the browser.
+  Dry runs pass `APSIS_LLM_*` values to the engine; blank fields fall back to repo config.
 
 ### Changed
 

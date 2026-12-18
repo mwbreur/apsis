@@ -197,7 +197,7 @@ impl Api {
     }
 
     pub fn from_keyring() -> Result<Self, String> {
-        let token = auth::entry()?
+        let token = auth::entry("github")?
             .get_password()
             .map_err(|e| format!("not signed in ({e})"))?;
         if token.is_empty() {

@@ -88,8 +88,8 @@ runs and their source.
 
 - `npm run check` — 0 errors, 0 warnings
 - `npm run build` — static build in `build/`
-- `cargo test` — 6 unit tests (mergeable mapping, check summary, dry-run argv,
-  engine token/argv execution) plus the live API test
+- `cargo test` — 7 unit tests (mergeable mapping, check summary, dry-run argv,
+  engine token/argv/LLM environment execution) plus the live API test
 - `cargo test --test github_read` — passes against the real GitHub API
 - Demo UI: 3 repositories, 4 PRs for `apsis`, 2 for `ValkyrieSSH`; selecting a PR
   renders the detail panel (header, metadata, checks, runs, description, labels)
@@ -116,6 +116,27 @@ argv and never the webview. `--dry-run` makes the engine log writes instead of p
 - Limits: 10-minute timeout, 200k chars per stream, exit code/stdout/stderr displayed.
 - This is still read-only from the app's perspective: the app has no write commands. The
   engine is the only writer and only runs when you press "Run dry run" with `--dry-run`.
+
+### LLM settings in the UI
+
+The **LLM server** panel above Dry run overrides the engine's model settings for a dry run:
+
+- **Server URL** — OpenAI-compatible endpoint (for example `http://localhost:8000/v1`).
+- **Provider** — leave blank to use the repository's `.github/prereview.yml` (or the engine's
+  auto detection), or choose `auto`, `hermes`, `openai-compatible`, `anthropic`, or `none`.
+- **Review model / Small model** — optional; blank falls back to the repo config or provider defaults.
+- **Temperature** — optional; blank uses the repo config/default.
+- **API key** — optional. It is stored in the OS keyring under
+  `apsis-console` / `llm-api-key`, never in localStorage. The input clears after saving;
+  leave it blank to reuse the saved key, or use **Remove saved key**.
+
+Settings (server URL, provider, models, temperature) are saved in the browser's
+localStorage so they persist between launches. The engine receives non-secret settings as
+`APSIS_LLM_BASE_URL`, `APSIS_LLM_PROVIDER`, `APSIS_LLM_REVIEW_MODEL`,
+`APSIS_LLM_SMALL_MODEL`, and `APSIS_LLM_TEMPERATURE`; the key is passed only as
+`APSIS_LLM_API_KEY` (and `ANTHROPIC_API_KEY` for Anthropic) for the child process. Blank
+fields do not override the repo config. The engine still runs with `--dry-run`, so no
+comments, labels, statuses, or commits are written.
 
 ## Real-world test checklist
 

@@ -272,6 +272,72 @@
 
             <section class="block">
               <div class="block-head">
+                <h3>LLM server</h3>
+                <span class="muted small">used by dry run</span>
+              </div>
+
+              <div class="dryrun-grid">
+                <label class="field wide">
+                  <span>Server URL</span>
+                  <input bind:value={app.llmSettings.baseUrl} placeholder="http://localhost:8000/v1" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Provider</span>
+                  <select bind:value={app.llmSettings.provider}>
+                    <option value="">Repo config / auto</option>
+                    <option value="auto">Auto</option>
+                    <option value="hermes">Hermes</option>
+                    <option value="openai-compatible">OpenAI-compatible</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="none">Disabled</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Review model</span>
+                  <input bind:value={app.llmSettings.reviewModel} placeholder="e.g. NousResearch/Hermes-4-70B" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Small model</span>
+                  <input bind:value={app.llmSettings.smallModel} placeholder="optional" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Temperature</span>
+                  <input type="number" step="0.05" bind:value={app.llmSettings.temperature} placeholder="0.6" />
+                </label>
+                <label class="field wide">
+                  <span>API key</span>
+                  <input
+                    type="password"
+                    bind:value={app.llmApiKey}
+                    placeholder={app.llmApiKeySaved ? 'Saved in OS keyring — leave blank to use it' : 'Optional — stored in OS keyring'}
+                    spellcheck="false"
+                    autocomplete="new-password"
+                  />
+                </label>
+              </div>
+
+              <div class="settings-actions">
+                <button class="small" onclick={() => app.saveLlmSettings()}>Save settings</button>
+                <button class="small" onclick={() => void app.saveLlmApiKey()}>Save API key</button>
+                {#if app.llmApiKeySaved}
+                  <button class="small" onclick={() => void app.clearLlmApiKey()}>Remove saved key</button>
+                {/if}
+                {#if app.llmSettingsSaved}<span class="muted small">Settings saved</span>{/if}
+                {#if app.llmApiKeySaved && !app.llmApiKey}<span class="muted small">API key saved</span>{/if}
+              </div>
+
+              {#if app.settingsError}
+                <div class="banner error"><span>{app.settingsError}</span></div>
+              {/if}
+
+              <p class="muted small">
+                The API key is stored in the OS keyring, never in localStorage. The engine receives it
+                only as an environment variable for the dry run.
+              </p>
+            </section>
+
+            <section class="block">
+              <div class="block-head">
                 <h3>Dry run</h3>
                 <span class="muted small">writes nothing</span>
               </div>
@@ -309,8 +375,10 @@
               {:else}
                 <p class="muted small">
                   Runs <code>apsis --dry-run review OWNER/REPO NUMBER</code> with the token in the child
-                  environment. Set the engine/args above if it is not on PATH (for example
-                  <code>uv</code> with args <code>run apsis</code> from the apsis checkout).
+                  environment. The LLM settings above are passed as <code>APSIS_LLM_*</code>
+                  variables; the API key comes from the OS keyring. Set the engine/args above if
+                  it is not on PATH (for example <code>uv</code> with args <code>run apsis</code>
+                  from the apsis checkout).
                 </p>
               {/if}
             </section>
@@ -1027,6 +1095,24 @@
   .dryrun-grid .field input {
     padding: 8px 10px;
     font-size: 12px;
+  }
+
+  .dryrun-grid .field select {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin: 0 0 8px;
+  }
+
+  .settings-actions .small {
+    padding: 6px 10px;
+    font-size: 11px;
   }
 
   .primary.small {

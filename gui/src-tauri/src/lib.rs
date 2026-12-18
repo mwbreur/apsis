@@ -44,6 +44,25 @@ fn clear_token() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn save_llm_api_key(key: String) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("Paste an LLM API key.".into());
+    }
+    auth::save_llm_api_key(key)
+}
+
+#[tauri::command]
+fn has_llm_api_key() -> Result<bool, String> {
+    auth::has_llm_api_key()
+}
+
+#[tauri::command]
+fn clear_llm_api_key() -> Result<(), String> {
+    auth::clear_llm_api_key()
+}
+
+#[tauri::command]
 async fn list_repos() -> Result<Vec<RepoDto>, String> {
     let api = Api::from_keyring()?;
     api.list_repos(50).await
@@ -69,6 +88,7 @@ async fn dry_run(
     workspace: Option<String>,
     engine: String,
     #[allow(non_snake_case)] engineArgs: Vec<String>,
+    llm: engine::LlmSettings,
 ) -> Result<engine::RunOutputDto, String> {
     engine::dry_run_review(engine::DryRunArgs {
         repo,
@@ -76,6 +96,7 @@ async fn dry_run(
         workspace,
         engine,
         engine_args: engineArgs,
+        llm,
     })
     .await
 }
@@ -87,6 +108,9 @@ pub fn run() {
             whoami,
             has_token,
             clear_token,
+            save_llm_api_key,
+            has_llm_api_key,
+            clear_llm_api_key,
             list_repos,
             list_prs,
             get_pr,

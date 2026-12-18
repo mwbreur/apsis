@@ -70,6 +70,44 @@ export interface RunOutputDto {
   stderr: string;
 }
 
+export interface LlmSettings {
+  baseUrl: string;
+  provider: string;
+  reviewModel: string;
+  smallModel: string;
+  temperature: string;
+}
+
+const DEFAULT_LLM_SETTINGS: LlmSettings = {
+  baseUrl: '',
+  provider: '',
+  reviewModel: '',
+  smallModel: '',
+  temperature: ''
+};
+
+const LLM_SETTINGS_KEY = 'apsis-console:llm-settings';
+
+export function loadLlmSettings(): LlmSettings {
+  try {
+    if (typeof localStorage === 'undefined') return DEFAULT_LLM_SETTINGS;
+    const raw = localStorage.getItem(LLM_SETTINGS_KEY);
+    if (!raw) return DEFAULT_LLM_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<LlmSettings>;
+    return { ...DEFAULT_LLM_SETTINGS, ...parsed };
+  } catch {
+    return DEFAULT_LLM_SETTINGS;
+  }
+}
+
+export function saveLlmSettings(settings: LlmSettings): void {
+  try {
+    localStorage.setItem(LLM_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Private mode / storage disabled; the values still work for this session.
+  }
+}
+
 export interface PrDetailDto {
   number: number;
   title: string;
@@ -101,6 +139,9 @@ export const api = {
   whoami: () => invoke<AccountDto>('whoami'),
   saveToken: (token: string) => invoke<AccountDto>('save_token', { token }),
   clearToken: () => invoke<void>('clear_token'),
+  saveLlmApiKey: (key: string) => invoke<void>('save_llm_api_key', { key }),
+  hasLlmApiKey: () => invoke<boolean>('has_llm_api_key'),
+  clearLlmApiKey: () => invoke<void>('clear_llm_api_key'),
   repos: () => invoke<RepoDto[]>('list_repos'),
   prs: (owner: string, name: string, limit = 30) =>
     invoke<PrDto[]>('list_prs', { owner, name, limit }),
@@ -111,8 +152,9 @@ export const api = {
     number: number,
     workspace: string | null,
     engine: string,
-    engineArgs: string[]
-  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs })
+    engineArgs: string[],
+    llm: LlmSettings
+  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm })
 };
 
 export function errorMessage(err: unknown): string {

@@ -24,6 +24,55 @@ pub struct DryRunArgs {
     pub workspace: Option<String>,
     pub engine: String,
     pub engine_args: Vec<String>,
+    pub llm: LlmSettings,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmSettings {
+    pub base_url: String,
+    pub provider: String,
+    pub review_model: String,
+    pub small_model: String,
+    pub temperature: String,
+}
+
+fn non_empty(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+/// Apply the UI's LLM settings to the child process. The API key is read from
+/// the OS keyring, never passed through the webview.
+fn apply_llm_env(command: &mut tokio::process::Command, llm: &LlmSettings) {
+    if let Some(base_url) = non_empty(&llm.base_url) {
+        command.env("APSIS_LLM_BASE_URL", base_url);
+    }
+    if let Some(provider) = non_empty(&llm.provider) {
+        command.env("APSIS_LLM_PROVIDER", provider);
+    }
+    if let Some(review_model) = non_empty(&llm.review_model) {
+        command.env("APSIS_LLM_REVIEW_MODEL", review_model);
+    }
+    if let Some(small_model) = non_empty(&llm.small_model) {
+        command.env("APSIS_LLM_SMALL_MODEL", small_model);
+    }
+    if let Some(temperature) = non_empty(&llm.temperature) {
+        command.env("APSIS_LLM_TEMPERATURE", temperature);
+    }
+
+    let provider = non_empty(&llm.provider).unwrap_or("");
+    if let Ok(key) = crate::auth::read_llm_api_key() {
+        if !key.is_empty() {
+            command.env("APSIS_LLM_API_KEY", &key);
+            // Anthropic's SDK reads its credential from ANTHROPIC_API_KEY.
+            let uses_anthropic = provider.eq_ignore_ascii_case("anthropic")
+                || (provider.is_empty() && non_empty(&llm.base_url).is_none());
+            if uses_anthropic {
+                command.env("ANTHROPIC_API_KEY", &key);
+            }
+        }
+    }
 }
 
 /// Build the argv for `apsis`. Global options must precede the subcommand in
@@ -73,6 +122,7 @@ async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, Strin
         .env("GITHUB_TOKEN", token)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    apply_llm_env(&mut command, &args.llm);
 
     let output = tokio::time::timeout(Duration::from_secs(600), command.output())
         .await
@@ -102,6 +152,16 @@ fn truncate(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn empty_llm() -> LlmSettings {
+        LlmSettings {
+            base_url: String::new(),
+            provider: String::new(),
+            review_model: String::new(),
+            small_model: String::new(),
+            temperature: String::new(),
+        }
+    }
 
     #[test]
     fn dry_run_args_put_global_flags_before_the_subcommand() {
@@ -133,6 +193,7 @@ mod tests {
                 workspace: None,
                 engine: "cmd".into(),
                 engine_args: vec!["/c".into(), "echo".into(), "%GITHUB_TOKEN%".into()],
+                llm: empty_llm(),
             },
             "test-token",
         )
@@ -152,6 +213,7 @@ mod tests {
                 workspace: None,
                 engine: "sh".into(),
                 engine_args: vec!["-c".into(), "echo \"$GITHUB_TOKEN\"".into()],
+                llm: empty_llm(),
             },
             "test-token",
         )
@@ -159,5 +221,69 @@ mod tests {
         .unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out.stdout.contains("test-token"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn run_engine_passes_llm_settings() {
+        let out = run_engine(
+            DryRunArgs {
+                repo: "o/r".into(),
+                number: 2,
+                workspace: None,
+                engine: "cmd".into(),
+                engine_args: vec![
+                    "/c".into(),
+                    "echo".into(),
+                    "%APSIS_LLM_BASE_URL%:%APSIS_LLM_REVIEW_MODEL%:%APSIS_LLM_TEMPERATURE%".into(),
+                ],
+                llm: LlmSettings {
+                    base_url: "http://localhost:8000/v1".into(),
+                    provider: "hermes".into(),
+                    review_model: "test-review-model".into(),
+                    small_model: String::new(),
+                    temperature: "0.2".into(),
+                },
+            },
+            "test-token",
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.exit_code, Some(0));
+        let output = out.stdout.replace('\r', "");
+        assert!(output.contains("http://localhost:8000/v1:test-review-model:0.2"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_engine_passes_llm_settings_unix() {
+        let out = run_engine(
+            DryRunArgs {
+                repo: "o/r".into(),
+                number: 2,
+                workspace: None,
+                engine: "sh".into(),
+                engine_args: vec![
+                    "-c".into(),
+                    "printf '%s:%s:%s' \"$APSIS_LLM_BASE_URL\" \"$APSIS_LLM_REVIEW_MODEL\" \"$APSIS_LLM_TEMPERATURE\""
+                        .into(),
+                ],
+                llm: LlmSettings {
+                    base_url: "http://localhost:8000/v1".into(),
+                    provider: "hermes".into(),
+                    review_model: "test-review-model".into(),
+                    small_model: String::new(),
+                    temperature: "0.2".into(),
+                },
+            },
+            "test-token",
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.exit_code, Some(0));
+        assert_eq!(
+            out.stdout.trim(),
+            "http://localhost:8000/v1:test-review-model:0.2"
+        );
     }
 }

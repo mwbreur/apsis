@@ -5,11 +5,13 @@ import {
   type AccountDto,
   type CheckRunDto,
   type CheckState,
+  type LlmSettings,
   type PrDetailDto,
   type PrDto,
   type RepoDto,
   type RunOutputDto
 } from './api';
+import { loadLlmSettings, saveLlmSettings as persistLlmSettings } from './api';
 
 function fakeDetail(pr: PrDto, runs: CheckRunDto[]): PrDetailDto {
   const failed = runs.filter((r) => r.state === 'failure').length;
@@ -165,6 +167,11 @@ class AppState {
   workspace = $state('');
   engine = $state('apsis');
   engineArgsText = $state('');
+  llmSettings = $state<LlmSettings>(loadLlmSettings());
+  llmApiKey = $state('');
+  llmApiKeySaved = $state(false);
+  llmSettingsSaved = $state(false);
+  settingsError = $state<string | null>(null);
   dryRunRunning = $state(false);
   dryRunOutput = $state<RunOutputDto | null>(null);
   dryRunError = $state<string | null>(null);
@@ -184,6 +191,14 @@ class AppState {
 
   async init(): Promise<void> {
     this.error = null;
+    this.llmSettings = loadLlmSettings();
+    if (isTauri()) {
+      try {
+        this.llmApiKeySaved = await api.hasLlmApiKey();
+      } catch {
+        this.llmApiKeySaved = false;
+      }
+    }
 
     if (!isTauri()) {
       this.demo = true;
@@ -300,8 +315,68 @@ class AppState {
     }
   }
 
+  saveLlmSettings(): void {
+    persistLlmSettings(this.llmSettings);
+    this.llmSettingsSaved = true;
+    this.settingsError = null;
+  }
+
+  async saveLlmApiKey(): Promise<void> {
+    this.settingsError = null;
+    const key = this.llmApiKey.trim();
+    if (!key) {
+      this.settingsError = 'Paste an API key to save.';
+      return;
+    }
+    if (!isTauri()) {
+      this.llmApiKeySaved = true;
+      this.llmApiKey = '';
+      return;
+    }
+    try {
+      await api.saveLlmApiKey(key);
+      this.llmApiKeySaved = true;
+      this.llmApiKey = '';
+    } catch (err) {
+      this.settingsError = errorMessage(err);
+    }
+  }
+
+  async clearLlmApiKey(): Promise<void> {
+    this.settingsError = null;
+    if (!isTauri()) {
+      this.llmApiKey = '';
+      this.llmApiKeySaved = false;
+      return;
+    }
+    try {
+      await api.clearLlmApiKey();
+      this.llmApiKey = '';
+      this.llmApiKeySaved = false;
+    } catch (err) {
+      this.settingsError = errorMessage(err);
+    }
+  }
+
   async runDryRun(): Promise<void> {
     if (this.selectedNumber === null || this.selectedRepo === null) return;
+
+    const temperature = this.llmSettings.temperature.trim();
+    if (temperature && !Number.isFinite(Number(temperature))) {
+      this.dryRunError = 'Temperature must be a number.';
+      return;
+    }
+    if (this.llmApiKey.trim() && !this.demo) {
+      try {
+        await api.saveLlmApiKey(this.llmApiKey.trim());
+        this.llmApiKeySaved = true;
+      } catch (err) {
+        this.dryRunError = errorMessage(err);
+        return;
+      }
+    }
+    persistLlmSettings(this.llmSettings);
+    this.llmSettingsSaved = true;
 
     this.dryRunRunning = true;
     this.dryRunError = null;
@@ -327,7 +402,8 @@ class AppState {
         this.selectedNumber,
         this.workspace.trim() || null,
         this.engine.trim() || 'apsis',
-        engineArgs
+        engineArgs,
+        this.llmSettings
       );
     } catch (err) {
       this.dryRunError = errorMessage(err);

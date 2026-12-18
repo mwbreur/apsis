@@ -322,9 +322,24 @@ PROVIDER_DEFAULTS = {
 }
 
 
+def _env(name: str) -> str | None:
+    value = apsis_env(name)
+    return value if value not in (None, "") else None
+
+
+def _float_env(name: str, default: float) -> float:
+    raw = _env(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
 def resolve_provider_name(cfg: dict) -> str | None:
     llm = cfg["llm"]
-    provider = llm.get("provider", "auto")
+    provider = _env("LLM_PROVIDER") or llm.get("provider") or "auto"
     if provider == "auto":
         if llm.get("base_url") or apsis_env("LLM_BASE_URL"):
             return "hermes"
@@ -337,7 +352,7 @@ def resolve_provider_name(cfg: dict) -> str | None:
 def model_for(cfg: dict, role: str) -> str | None:
     """role is 'small_model' or 'review_model'."""
     name = resolve_provider_name(cfg)
-    explicit = cfg["llm"].get(role)
+    explicit = _env(f"LLM_{role.upper()}") or cfg["llm"].get(role)
     if not explicit and role == "small_model" and name in ("hermes", "openai-compatible"):
         explicit = cfg["llm"].get("review_model")
     return explicit or PROVIDER_DEFAULTS.get(name or "", {}).get(role)
@@ -346,7 +361,7 @@ def model_for(cfg: dict, role: str) -> str | None:
 def make_provider(cfg: dict) -> Provider | None:
     llm = cfg["llm"]
     provider = resolve_provider_name(cfg)
-    base_url = llm.get("base_url") or apsis_env("LLM_BASE_URL")
+    base_url = _env("LLM_BASE_URL") or llm.get("base_url")
     if provider is None:
         return None
     if provider == "anthropic":
@@ -367,7 +382,7 @@ def make_provider(cfg: dict) -> Provider | None:
             return None
         cls = HermesProvider if provider == "hermes" else OpenAICompatibleProvider
         return cls(base_url, apsis_env("LLM_API_KEY"),
-                   temperature=llm.get("temperature", 0.6), top_p=llm.get("top_p"),
+                   temperature=_float_env("LLM_TEMPERATURE", llm.get("temperature", 0.6)), top_p=llm.get("top_p"),
                    json_mode=llm.get("json_mode", True))
     log.warning("unknown llm.provider %r", provider)
     return None
