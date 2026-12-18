@@ -1,6 +1,6 @@
 [package]
 name = "apsis-console"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2021"
 
 [lib]
@@ -13,6 +13,9 @@ path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[features]
+test = ["tauri/test"]
 
 [dependencies]
 tauri = { version = "2", features = [] }

@@ -9,7 +9,11 @@ use serde::Serialize;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tauri::{AppHandle, Emitter, Runtime};
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +21,23 @@ pub struct RunOutputDto {
     pub exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineLogEvent {
+    pub run_id: String,
+    pub stream: String,
+    pub text: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatusEvent {
+    pub run_id: String,
+    pub phase: String,
+    pub message: String,
+    pub exit_code: Option<i32>,
 }
 
 #[derive(serde::Deserialize)]
@@ -126,8 +147,33 @@ fn llm_check_args(engine_args: &[String]) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn dry_run_review(args: DryRunArgs, token: &str) -> Result<RunOutputDto, String> {
-    run_engine(args, token).await
+pub async fn dry_run_review(
+    args: DryRunArgs,
+    token: &str,
+    app: AppHandle,
+    run_id: String,
+) -> Result<RunOutputDto, String> {
+    let engine = args.engine.trim();
+    if engine.is_empty() {
+        return Err("Enter the engine command, for example apsis.".into());
+    }
+    let repo = args.repo.trim();
+    if repo.is_empty() {
+        return Err("Repository is empty.".into());
+    }
+    run_engine_command(
+        engine,
+        dry_run_args(
+            &args.engine_args,
+            repo,
+            args.number,
+            args.workspace.as_deref(),
+        ),
+        &args.llm,
+        Some(token),
+        Some((&app, &run_id)),
+    )
+    .await
 }
 
 pub async fn sweep_review(
@@ -138,6 +184,8 @@ pub async fn sweep_review(
     workspace: Option<&str>,
     llm: &LlmSettings,
     token: &str,
+    app: AppHandle,
+    run_id: String,
 ) -> Result<RunOutputDto, String> {
     if engine.trim().is_empty() {
         return Err("Enter the engine command, for example apsis.".into());
@@ -150,6 +198,7 @@ pub async fn sweep_review(
         sweep_args(engine_args, repo, limit, workspace),
         llm,
         Some(token),
+        Some((&app, &run_id)),
     )
     .await
 }
@@ -158,11 +207,20 @@ pub async fn llm_check(
     engine: &str,
     engine_args: &[String],
     llm: &LlmSettings,
+    app: AppHandle,
+    run_id: String,
 ) -> Result<RunOutputDto, String> {
     if engine.trim().is_empty() {
         return Err("Enter the engine command, for example apsis.".into());
     }
-    run_engine_command(engine, llm_check_args(engine_args), llm, None).await
+    run_engine_command(
+        engine,
+        llm_check_args(engine_args),
+        llm,
+        None,
+        Some((&app, &run_id)),
+    )
+    .await
 }
 
 fn find_in_path(command: &str) -> Option<String> {
@@ -254,6 +312,7 @@ pub fn resolve_engine(command: &str) -> Result<String, String> {
     ))
 }
 
+#[cfg(test)]
 async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, String> {
     let engine = args.engine.trim();
     if engine.is_empty() {
@@ -274,8 +333,172 @@ async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, Strin
         ),
         &args.llm,
         Some(token),
+        None,
     )
     .await
+}
+
+fn emit_status<R: Runtime>(
+    app: &AppHandle<R>,
+    run_id: &str,
+    phase: &str,
+    message: String,
+    exit_code: Option<i32>,
+) {
+    let _ = app.emit(
+        "apsis-engine-status",
+        EngineStatusEvent {
+            run_id: run_id.to_string(),
+            phase: phase.to_string(),
+            message,
+            exit_code,
+        },
+    );
+}
+
+async fn pump_stream<R, Reader>(
+    reader: Reader,
+    buffer: Arc<Mutex<Vec<u8>>>,
+    app: AppHandle<R>,
+    run_id: String,
+    stream: &'static str,
+) where
+    R: Runtime,
+    Reader: tokio::io::AsyncRead + Unpin,
+{
+    let mut reader = BufReader::new(reader);
+    let mut chunk = Vec::new();
+    loop {
+        chunk.clear();
+        match reader.read_until(b'\n', &mut chunk).await {
+            Ok(0) => break,
+            Ok(_) => {
+                let text = String::from_utf8_lossy(&chunk);
+                let trimmed = text.trim_end_matches(|c| c == '\r' || c == '\n');
+                if !trimmed.is_empty() {
+                    let _ = app.emit(
+                        "apsis-engine-log",
+                        EngineLogEvent {
+                            run_id: run_id.clone(),
+                            stream: stream.to_string(),
+                            text: trimmed.to_string(),
+                        },
+                    );
+                }
+                buffer.lock().unwrap().extend_from_slice(&chunk);
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+async fn run_engine_stream<R: Runtime>(
+    mut command: tokio::process::Command,
+    app: &AppHandle<R>,
+    run_id: &str,
+) -> Result<RunOutputDto, String> {
+    emit_status(app, run_id, "starting", "Starting engine…".into(), None);
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            emit_status(
+                app,
+                run_id,
+                "error",
+                format!("Could not start engine: {err}"),
+                None,
+            );
+            return Err(format!("could not start engine: {err}"));
+        }
+    };
+
+    let Some(stdout) = child.stdout.take() else {
+        emit_status(
+            app,
+            run_id,
+            "error",
+            "Engine did not expose stdout.".into(),
+            None,
+        );
+        return Err("engine did not expose stdout".into());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        emit_status(
+            app,
+            run_id,
+            "error",
+            "Engine did not expose stderr.".into(),
+            None,
+        );
+        return Err("engine did not expose stderr".into());
+    };
+
+    let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+    let stdout_task = tokio::spawn(pump_stream(
+        stdout,
+        stdout_buf.clone(),
+        app.clone(),
+        run_id.to_string(),
+        "stdout",
+    ));
+    let stderr_task = tokio::spawn(pump_stream(
+        stderr,
+        stderr_buf.clone(),
+        app.clone(),
+        run_id.to_string(),
+        "stderr",
+    ));
+
+    let status = match tokio::time::timeout(Duration::from_secs(600), child.wait()).await {
+        Ok(Ok(status)) => status,
+        Ok(Err(err)) => {
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
+            emit_status(
+                app,
+                run_id,
+                "error",
+                format!("Could not wait for engine: {err}"),
+                None,
+            );
+            return Err(format!("could not wait for engine: {err}"));
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
+            emit_status(
+                app,
+                run_id,
+                "error",
+                "The engine timed out after 10 minutes.".to_string(),
+                None,
+            );
+            return Err("The engine timed out after 10 minutes.".to_string());
+        }
+    };
+    let _ = stdout_task.await;
+    let _ = stderr_task.await;
+
+    let code = status.code();
+    emit_status(
+        app,
+        run_id,
+        "finished",
+        format!("Engine exited with code {code:?}"),
+        code,
+    );
+
+    let stdout = stdout_buf.lock().unwrap();
+    let stderr = stderr_buf.lock().unwrap();
+    Ok(RunOutputDto {
+        exit_code: code,
+        stdout: truncate(&stdout),
+        stderr: truncate(&stderr),
+    })
 }
 
 async fn run_engine_command(
@@ -283,6 +506,7 @@ async fn run_engine_command(
     args: Vec<String>,
     llm: &LlmSettings,
     token: Option<&str>,
+    stream: Option<(&AppHandle, &str)>,
 ) -> Result<RunOutputDto, String> {
     let engine = resolve_engine(engine)?;
 
@@ -295,6 +519,10 @@ async fn run_engine_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     apply_llm_env(&mut command, llm);
+
+    if let Some((app, run_id)) = stream {
+        return run_engine_stream(command, app, run_id).await;
+    }
 
     let output = tokio::time::timeout(Duration::from_secs(600), command.output())
         .await
@@ -453,6 +681,31 @@ mod tests {
         assert_eq!(out.exit_code, Some(0));
         let output = out.stdout.replace('\r', "");
         assert!(output.contains("http://localhost:8000/v1:test-review-model:0.2"));
+    }
+
+    #[cfg(all(test, feature = "test"))]
+    #[tokio::test]
+    async fn run_engine_stream_collects_output() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let mut command = if cfg!(windows) {
+            tokio::process::Command::new("cmd")
+        } else {
+            tokio::process::Command::new("sh")
+        };
+        if cfg!(windows) {
+            command.args(["/C", "echo out-line & echo err-line 1>&2"]);
+        } else {
+            command.args(["-c", "printf 'out-line\n'; printf 'err-line\n' >&2"]);
+        }
+        command.stdout(std::process::Stdio::piped());
+        command.stderr(std::process::Stdio::piped());
+        let out = run_engine_stream(command, &handle, "test-run")
+            .await
+            .unwrap();
+        assert_eq!(out.exit_code, Some(0));
+        assert!(out.stdout.contains("out-line"), "stdout: {}", out.stdout);
+        assert!(out.stderr.contains("err-line"), "stderr: {}", out.stderr);
     }
 
     #[cfg(unix)]

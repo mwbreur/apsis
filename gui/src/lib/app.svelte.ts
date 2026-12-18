@@ -5,12 +5,15 @@ import {
   type AccountDto,
   type CheckRunDto,
   type CheckState,
+  type EngineLogEvent,
+  type EngineStatusEvent,
   type LlmSettings,
   type PrDetailDto,
   type PrDto,
   type RepoDto,
   type RunOutputDto
 } from './api';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { loadLlmSettings, saveLlmSettings as persistLlmSettings } from './api';
 
 function fakeDetail(pr: PrDto, runs: CheckRunDto[]): PrDetailDto {
@@ -152,6 +155,15 @@ function demoPrs(repo: string): PrDto[] {
   ];
 }
 
+interface LiveUi {
+  setRunning: (value: boolean) => void;
+  setError: (value: string | null) => void;
+  setOutput: (value: RunOutputDto | null) => void;
+  setLog: (value: { stdout: string; stderr: string }) => void;
+  setStatus: (value: string) => void;
+  setElapsed: (value: number) => void;
+}
+
 class AppState {
   account = $state<AccountDto | null>(null);
   repos = $state<RepoDto[]>([]);
@@ -177,12 +189,21 @@ class AppState {
   dryRunRunning = $state(false);
   dryRunOutput = $state<RunOutputDto | null>(null);
   dryRunError = $state<string | null>(null);
+  dryRunLog = $state<{ stdout: string; stderr: string }>({ stdout: '', stderr: '' });
+  dryRunStatus = $state('Idle');
+  dryRunElapsed = $state(0);
   llmTestRunning = $state(false);
   llmTestOutput = $state<RunOutputDto | null>(null);
   llmTestError = $state<string | null>(null);
+  llmTestLog = $state<{ stdout: string; stderr: string }>({ stdout: '', stderr: '' });
+  llmTestStatus = $state('Idle');
+  llmTestElapsed = $state(0);
   checkRepoRunning = $state(false);
   checkRepoOutput = $state<RunOutputDto | null>(null);
   checkRepoError = $state<string | null>(null);
+  checkRepoLog = $state<{ stdout: string; stderr: string }>({ stdout: '', stderr: '' });
+  checkRepoStatus = $state('Idle');
+  checkRepoElapsed = $state(0);
   repoLimit = $state('20');
   busy = $state(false);
   error = $state<string | null>(null);
@@ -367,8 +388,60 @@ class AppState {
     }
   }
 
+  private newRunId(): string {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  private async runLive<T>(
+    runId: string,
+    ui: LiveUi,
+    invoke: () => Promise<T>
+  ): Promise<T> {
+    const log = { stdout: '', stderr: '' };
+    ui.setRunning(true);
+    ui.setError(null);
+    ui.setOutput(null);
+    ui.setLog({ ...log });
+    ui.setStatus('Starting engine…');
+    ui.setElapsed(0);
+
+    const started = Date.now();
+    const timer = window.setInterval(() => ui.setElapsed(Math.floor((Date.now() - started) / 1000)), 500);
+    let unlistenLog: UnlistenFn | null = null;
+    let unlistenStatus: UnlistenFn | null = null;
+
+    try {
+      unlistenLog = await listen<EngineLogEvent>('apsis-engine-log', (event) => {
+        if (event.payload.runId !== runId) return;
+        if (event.payload.stream === 'stdout') log.stdout += `${event.payload.text}\n`;
+        else if (event.payload.stream === 'stderr') log.stderr += `${event.payload.text}\n`;
+        ui.setLog({ ...log });
+      });
+      unlistenStatus = await listen<EngineStatusEvent>('apsis-engine-status', (event) => {
+        if (event.payload.runId !== runId) return;
+        if (event.payload.phase === 'starting') {
+          ui.setStatus('Starting engine…');
+        } else if (event.payload.phase === 'finished') {
+          const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+          ui.setStatus(`Finished · exit ${event.payload.exitCode ?? '—'} · ${seconds}s`);
+        } else if (event.payload.phase === 'error') {
+          ui.setStatus(`Error: ${event.payload.message}`);
+        } else {
+          ui.setStatus('Running engine…');
+        }
+      });
+      return await invoke();
+    } finally {
+      window.clearInterval(timer);
+      await unlistenLog?.();
+      await unlistenStatus?.();
+    }
+  }
+
   async runDryRun(): Promise<void> {
-    if (this.selectedNumber === null || this.selectedRepo === null) return;
+      const selectedRepo = this.selectedRepo;
+      const selectedNumber = this.selectedNumber;
+      if (selectedNumber === null || selectedRepo === null) return;
 
     const temperature = this.llmSettings.temperature.trim();
     if (temperature && !Number.isFinite(Number(temperature))) {
@@ -387,35 +460,54 @@ class AppState {
     persistLlmSettings(this.llmSettings);
     this.llmSettingsSaved = true;
 
-    this.dryRunRunning = true;
-    this.dryRunError = null;
-    this.dryRunOutput = null;
-
     if (this.demo) {
-      this.dryRunOutput = {
-        exitCode: 0,
-        stdout: `Demo mode: the engine was not invoked.\n\nIn the real app this is the output of:\n  apsis --dry-run review ${this.selectedRepo} ${this.selectedNumber}\n\nThe text is the dry-run summary Apsis would post, or a "waiting for lint results" message when analysis has not run.`,
-        stderr: ''
-      };
+      const stdout = `Demo mode: the engine was not invoked.\n\nIn the real app this is the output of:\n  apsis --dry-run review ${selectedRepo} ${selectedNumber}\n\nThe text is the dry-run summary Apsis would post, or a "waiting for lint results" message when analysis has not run.`;
+      this.dryRunLog = { stdout, stderr: '' };
+      this.dryRunOutput = { exitCode: 0, stdout, stderr: '' };
+      this.dryRunStatus = 'Demo mode: engine not invoked';
+      this.dryRunElapsed = 0;
       this.dryRunRunning = false;
       return;
     }
 
+    const [owner, name] = selectedRepo.split('/');
+    const engineArgs = this.engineArgsText.trim()
+      ? this.engineArgsText.trim().split(/\s+/)
+      : [];
+    const runId = this.newRunId();
     try {
-      const [owner, name] = this.selectedRepo.split('/');
-      const engineArgs = this.engineArgsText.trim()
-        ? this.engineArgsText.trim().split(/\s+/)
-        : [];
-      this.dryRunOutput = await api.dryRun(
-        `${owner}/${name}`,
-        this.selectedNumber,
-        this.workspace.trim() || null,
-        this.engine.trim() || 'apsis',
-        engineArgs,
-        this.llmSettings
+      const result = await this.runLive(
+        runId,
+        {
+          setRunning: (value) => (this.dryRunRunning = value),
+          setError: (value) => (this.dryRunError = value),
+          setOutput: (value) => (this.dryRunOutput = value),
+          setLog: (value) => (this.dryRunLog = value),
+          setStatus: (value) => (this.dryRunStatus = value),
+          setElapsed: (value) => (this.dryRunElapsed = value)
+        },
+        () =>
+          api.dryRun(
+            `${owner}/${name}`,
+            selectedNumber,
+            this.workspace.trim() || null,
+            this.engine.trim() || 'apsis',
+            engineArgs,
+            this.llmSettings,
+            runId
+          )
       );
+      if (
+        result.stdout.length >= this.dryRunLog.stdout.length &&
+        result.stderr.length >= this.dryRunLog.stderr.length
+      ) {
+        this.dryRunLog = { stdout: result.stdout, stderr: result.stderr };
+      }
+      this.dryRunOutput = result;
+      this.dryRunStatus = `Finished · exit ${result.exitCode ?? '—'} · ${this.dryRunElapsed}s`;
     } catch (err) {
       this.dryRunError = errorMessage(err);
+      this.dryRunStatus = 'Stopped with an error';
     } finally {
       this.dryRunRunning = false;
     }
@@ -471,20 +563,34 @@ class AppState {
     persistLlmSettings(this.llmSettings);
     this.llmSettingsSaved = true;
 
-    this.llmTestRunning = true;
-    this.llmTestError = null;
-    this.llmTestOutput = null;
+    const engineArgs = this.engineArgsText.trim()
+      ? this.engineArgsText.trim().split(/\s+/)
+      : [];
+    const runId = this.newRunId();
     try {
-      const engineArgs = this.engineArgsText.trim()
-        ? this.engineArgsText.trim().split(/\s+/)
-        : [];
-      this.llmTestOutput = await api.testLlmConnection(
-        this.engine.trim() || 'apsis',
-        engineArgs,
-        this.llmSettings
+      const result = await this.runLive(
+        runId,
+        {
+          setRunning: (value) => (this.llmTestRunning = value),
+          setError: (value) => (this.llmTestError = value),
+          setOutput: (value) => (this.llmTestOutput = value),
+          setLog: (value) => (this.llmTestLog = value),
+          setStatus: (value) => (this.llmTestStatus = value),
+          setElapsed: (value) => (this.llmTestElapsed = value)
+        },
+        () => api.testLlmConnection(this.engine.trim() || 'apsis', engineArgs, this.llmSettings, runId)
       );
+      if (
+        result.stdout.length >= this.llmTestLog.stdout.length &&
+        result.stderr.length >= this.llmTestLog.stderr.length
+      ) {
+        this.llmTestLog = { stdout: result.stdout, stderr: result.stderr };
+      }
+      this.llmTestOutput = result;
+      this.llmTestStatus = `Finished · exit ${result.exitCode ?? '—'} · ${this.llmTestElapsed}s`;
     } catch (err) {
       this.llmTestError = errorMessage(err);
+      this.llmTestStatus = 'Stopped with an error';
     } finally {
       this.llmTestRunning = false;
     }
@@ -495,12 +601,13 @@ class AppState {
       this.checkRepoError = 'Select a repository first.';
       return;
     }
-    if (!isTauri()) {
-      this.checkRepoOutput = {
-        exitCode: 0,
-        stdout: `Demo mode: the repository check needs the desktop engine.\n\nIn the real app this runs:\n  apsis --dry-run sweep ${this.selectedRepo} --limit ${this.repoLimit || 20}\n\nIt reviews open pull requests with the configured LLM and reports findings without writing to GitHub.`,
-        stderr: ''
-      };
+    if (this.demo) {
+      const stdout = `Demo mode: the repository check needs the desktop engine.\n\nIn the real app this runs:\n  apsis --dry-run sweep ${this.selectedRepo} --limit ${this.repoLimit || 20}\n\nIt reviews open pull requests with the configured LLM and reports findings without writing to GitHub.`;
+      this.checkRepoLog = { stdout, stderr: '' };
+      this.checkRepoOutput = { exitCode: 0, stdout, stderr: '' };
+      this.checkRepoStatus = 'Demo mode: engine not invoked';
+      this.checkRepoElapsed = 0;
+      this.checkRepoRunning = false;
       return;
     }
     const temperature = this.llmSettings.temperature.trim();
@@ -524,24 +631,44 @@ class AppState {
     const limit =
       Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(100, Math.floor(parsedLimit)) : 20;
 
-    this.checkRepoRunning = true;
-    this.checkRepoError = null;
-    this.checkRepoOutput = null;
+    const [owner, name] = this.selectedRepo.split('/');
+    const engineArgs = this.engineArgsText.trim()
+      ? this.engineArgsText.trim().split(/\s+/)
+      : [];
+    const runId = this.newRunId();
     try {
-      const [owner, name] = this.selectedRepo.split('/');
-      const engineArgs = this.engineArgsText.trim()
-        ? this.engineArgsText.trim().split(/\s+/)
-        : [];
-      this.checkRepoOutput = await api.sweep(
-        `${owner}/${name}`,
-        limit,
-        this.workspace.trim() || null,
-        this.engine.trim() || 'apsis',
-        engineArgs,
-        this.llmSettings
+      const result = await this.runLive(
+        runId,
+        {
+          setRunning: (value) => (this.checkRepoRunning = value),
+          setError: (value) => (this.checkRepoError = value),
+          setOutput: (value) => (this.checkRepoOutput = value),
+          setLog: (value) => (this.checkRepoLog = value),
+          setStatus: (value) => (this.checkRepoStatus = value),
+          setElapsed: (value) => (this.checkRepoElapsed = value)
+        },
+        () =>
+          api.sweep(
+            `${owner}/${name}`,
+            limit,
+            this.workspace.trim() || null,
+            this.engine.trim() || 'apsis',
+            engineArgs,
+            this.llmSettings,
+            runId
+          )
       );
+      if (
+        result.stdout.length >= this.checkRepoLog.stdout.length &&
+        result.stderr.length >= this.checkRepoLog.stderr.length
+      ) {
+        this.checkRepoLog = { stdout: result.stdout, stderr: result.stderr };
+      }
+      this.checkRepoOutput = result;
+      this.checkRepoStatus = `Finished · exit ${result.exitCode ?? '—'} · ${this.checkRepoElapsed}s`;
     } catch (err) {
       this.checkRepoError = errorMessage(err);
+      this.checkRepoStatus = 'Stopped with an error';
     } finally {
       this.checkRepoRunning = false;
     }

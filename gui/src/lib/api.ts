@@ -2,6 +2,7 @@
 // through the webview; every command loads it inside Rust.
 
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 export type CheckState =
   | 'success'
@@ -69,6 +70,19 @@ export interface RunOutputDto {
   exitCode: number | null;
   stdout: string;
   stderr: string;
+}
+
+export interface EngineLogEvent {
+  runId: string;
+  stream: 'stdout' | 'stderr';
+  text: string;
+}
+
+export interface EngineStatusEvent {
+  runId: string;
+  phase: 'starting' | 'running' | 'finished' | 'error';
+  message: string;
+  exitCode: number | null;
 }
 
 export interface LlmSettings {
@@ -156,21 +170,24 @@ export const api = {
     workspace: string | null,
     engine: string,
     engineArgs: string[],
-    llm: LlmSettings
-  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm }),
+    llm: LlmSettings,
+    runId: string
+  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm, runId }),
   testLlmConnection: (
     engine: string,
     engineArgs: string[],
-    llm: LlmSettings
-  ) => invoke<RunOutputDto>('test_llm_connection', { engine, engineArgs, llm }),
+    llm: LlmSettings,
+    runId: string
+  ) => invoke<RunOutputDto>('test_llm_connection', { engine, engineArgs, llm, runId }),
   sweep: (
     repo: string,
     limit: number,
     workspace: string | null,
     engine: string,
     engineArgs: string[],
-    llm: LlmSettings
-  ) => invoke<RunOutputDto>('sweep', { repo, limit, workspace, engine, engineArgs, llm })
+    llm: LlmSettings,
+    runId: string
+  ) => invoke<RunOutputDto>('sweep', { repo, limit, workspace, engine, engineArgs, llm, runId })
 };
 
 export function errorMessage(err: unknown): string {

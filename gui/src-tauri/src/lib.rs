@@ -152,8 +152,10 @@ async fn test_llm_connection(
     engine: String,
     engine_args: Vec<String>,
     llm: engine::LlmSettings,
+    app: tauri::AppHandle,
+    run_id: String,
 ) -> Result<engine::RunOutputDto, String> {
-    engine::llm_check(&engine, &engine_args, &llm).await
+    engine::llm_check(&engine, &engine_args, &llm, app, run_id).await
 }
 
 #[tauri::command]
@@ -165,6 +167,8 @@ async fn sweep(
     engine: String,
     engine_args: Vec<String>,
     llm: engine::LlmSettings,
+    app: tauri::AppHandle,
+    run_id: String,
 ) -> Result<engine::RunOutputDto, String> {
     let token = token_from_state(&state)
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
@@ -176,6 +180,8 @@ async fn sweep(
         workspace.as_deref(),
         &llm,
         &token,
+        app,
+        run_id,
     )
     .await
 }
@@ -189,6 +195,8 @@ async fn dry_run(
     engine: String,
     #[allow(non_snake_case)] engineArgs: Vec<String>,
     llm: engine::LlmSettings,
+    app: tauri::AppHandle,
+    run_id: String,
 ) -> Result<engine::RunOutputDto, String> {
     let token = token_from_state(&state)
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
@@ -202,6 +210,8 @@ async fn dry_run(
             llm,
         },
         &token,
+        app,
+        run_id,
     )
     .await
 }

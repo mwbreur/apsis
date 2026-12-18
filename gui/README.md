@@ -157,6 +157,14 @@ one, results are typically "waiting for lint results".
 The header avatar is loaded from GitHub's `/user` endpoint after login and falls back to
 the first letter of the login if the URL is unavailable.
 
+### Live engine progress
+
+**Run dry run**, **Check repository**, and **Test connection** stream the child
+process's stdout/stderr into the panel while it runs. The status line shows
+`Starting engine…`, `Running engine…`, then `Finished · exit N · Xs` (or an error).
+This makes a slow LLM/review visible instead of looking frozen; the final combined
+output is retained and shown when the run finishes.
+
 **Open on GitHub** hands the URL to the OS default browser through Rust (`opener`), so it
 is not swallowed by the webview's popup blocker. It accepts only `http`/`https` URLs.
 

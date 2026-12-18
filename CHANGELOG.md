@@ -2,6 +2,16 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.5
+
+### Added
+
+- Live engine progress for **Run dry run**, **Check repository**, and **Test connection**:
+  engine stdout/stderr stream into the panel while it runs, with a status line for
+  starting/running/finished, exit code, and elapsed time.
+- Streaming is wired through Tauri events; the final output is still returned and shown
+  when the engine exits.
+
 ## 0.0.4
 
 ### Added

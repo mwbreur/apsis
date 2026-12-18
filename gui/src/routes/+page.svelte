@@ -23,6 +23,10 @@
   function dot(state: CheckState): string {
     return state;
   }
+
+  function formatLog(log: { stdout: string; stderr: string }): string {
+    return `--- stdout ---\n${log.stdout}${log.stderr ? `\n--- stderr ---\n${log.stderr}` : ''}`;
+  }
 </script>
 
 <svelte:head><title>Apsis Console</title></svelte:head>
@@ -341,13 +345,21 @@
                 <div class="banner error"><span>{app.llmTestError}</span></div>
               {/if}
 
-              {#if app.llmTestRunning}
-                <div class="skeleton"></div>
-              {:else if app.llmTestOutput}
-                <div class="dryrun-meta">
-                  exit {app.llmTestOutput.exitCode ?? '—'} · stdout {app.llmTestOutput.stdout.length} chars · stderr {app.llmTestOutput.stderr.length} chars
+              {#if app.llmTestRunning || app.llmTestLog.stdout || app.llmTestLog.stderr || app.llmTestOutput}
+                <div class="dryrun-live">
+                  <div class="dryrun-status">
+                    <span class="status-dot {app.llmTestRunning ? 'running' : 'done'}"></span>
+                    <span>{app.llmTestStatus || (app.llmTestRunning ? 'Testing connection…' : 'Finished')}</span>
+                    <span class="muted small">{app.llmTestElapsed}s</span>
+                  </div>
+                  {#if app.llmTestLog.stdout || app.llmTestLog.stderr}
+                    <pre class="dryrun-output llm-test-output">{formatLog(app.llmTestLog)}</pre>
+                  {:else if app.llmTestOutput}
+                    <pre class="dryrun-output llm-test-output">{app.llmTestOutput.stdout}{app.llmTestOutput.stderr ? `\n--- stderr ---\n${app.llmTestOutput.stderr}` : ''}</pre>
+                  {:else}
+                    <p class="muted small">Waiting for engine output…</p>
+                  {/if}
                 </div>
-                <pre class="dryrun-output llm-test-output">{app.llmTestOutput.stdout}{app.llmTestOutput.stderr ? `\n--- stderr ---\n${app.llmTestOutput.stderr}` : ''}</pre>
               {/if}
 
               <p class="muted small">
@@ -399,13 +411,21 @@
                 <code>apsis.exe</code> in the Engine field.
               </p>
 
-              {#if app.dryRunRunning}
-                <div class="skeleton dryrun-running"></div>
-              {:else if app.dryRunOutput}
-                <div class="dryrun-meta">
-                  exit {app.dryRunOutput.exitCode ?? '—'} · stdout {app.dryRunOutput.stdout.length} chars · stderr {app.dryRunOutput.stderr.length} chars
+              {#if app.dryRunRunning || app.dryRunLog.stdout || app.dryRunLog.stderr || app.dryRunOutput}
+                <div class="dryrun-live">
+                  <div class="dryrun-status">
+                    <span class="status-dot {app.dryRunRunning ? 'running' : 'done'}"></span>
+                    <span>{app.dryRunStatus || (app.dryRunRunning ? 'Running engine…' : 'Finished')}</span>
+                    <span class="muted small">{app.dryRunElapsed}s</span>
+                  </div>
+                  {#if app.dryRunLog.stdout || app.dryRunLog.stderr}
+                    <pre class="dryrun-output">{formatLog(app.dryRunLog)}</pre>
+                  {:else if app.dryRunOutput}
+                    <pre class="dryrun-output">{app.dryRunOutput.stdout}{app.dryRunOutput.stderr ? `\n--- stderr ---\n${app.dryRunOutput.stderr}` : ''}</pre>
+                  {:else}
+                    <p class="muted small">Waiting for engine output…</p>
+                  {/if}
                 </div>
-                <pre class="dryrun-output">{app.dryRunOutput.stdout}{app.dryRunOutput.stderr ? `\n--- stderr ---\n${app.dryRunOutput.stderr}` : ''}</pre>
               {:else}
                 <p class="muted small">
                   Runs <code>apsis --dry-run review OWNER/REPO NUMBER</code> with the token in the child
@@ -438,13 +458,21 @@
                 <div class="banner error"><span>{app.checkRepoError}</span></div>
               {/if}
 
-              {#if app.checkRepoRunning}
-                <div class="skeleton dryrun-running"></div>
-              {:else if app.checkRepoOutput}
-                <div class="dryrun-meta">
-                  exit {app.checkRepoOutput.exitCode ?? '—'} · stdout {app.checkRepoOutput.stdout.length} chars · stderr {app.checkRepoOutput.stderr.length} chars
+              {#if app.checkRepoRunning || app.checkRepoLog.stdout || app.checkRepoLog.stderr || app.checkRepoOutput}
+                <div class="dryrun-live">
+                  <div class="dryrun-status">
+                    <span class="status-dot {app.checkRepoRunning ? 'running' : 'done'}"></span>
+                    <span>{app.checkRepoStatus || (app.checkRepoRunning ? 'Checking repository…' : 'Finished')}</span>
+                    <span class="muted small">{app.checkRepoElapsed}s</span>
+                  </div>
+                  {#if app.checkRepoLog.stdout || app.checkRepoLog.stderr}
+                    <pre class="dryrun-output">{formatLog(app.checkRepoLog)}</pre>
+                  {:else if app.checkRepoOutput}
+                    <pre class="dryrun-output">{app.checkRepoOutput.stdout}{app.checkRepoOutput.stderr ? `\n--- stderr ---\n${app.checkRepoOutput.stderr}` : ''}</pre>
+                  {:else}
+                    <p class="muted small">Waiting for engine output…</p>
+                  {/if}
                 </div>
-                <pre class="dryrun-output">{app.checkRepoOutput.stdout}{app.checkRepoOutput.stderr ? `\n--- stderr ---\n${app.checkRepoOutput.stderr}` : ''}</pre>
               {:else}
                 <p class="muted small">
                   Runs <code>apsis --dry-run sweep OWNER/REPO --limit N</code> with the token and LLM
@@ -1211,6 +1239,45 @@
     line-height: 1.45;
     white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  .dryrun-live {
+    margin-top: 10px;
+  }
+
+  .dryrun-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 12px;
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex: 0 0 auto;
+  }
+
+  .status-dot.running {
+    background: var(--accent);
+    animation: status-pulse 1s ease-in-out infinite;
+  }
+
+  .status-dot.done {
+    background: #2ecc71;
+  }
+
+  @keyframes status-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
   }
 
   .dryrun-running {
