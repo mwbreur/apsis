@@ -1,9 +1,19 @@
 # Apsis
 
+[![Python tests](https://github.com/mwbreur/apsis/actions/workflows/test.yml/badge.svg)](https://github.com/mwbreur/apsis/actions/workflows/test.yml)
+[![GUI checks](https://github.com/mwbreur/apsis/actions/workflows/gui.yml/badge.svg)](https://github.com/mwbreur/apsis/actions/workflows/gui.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 <img src="gui/static/logo.png" alt="Apsis logo" width="240" height="112">
 
-Apsis pre-reviews GitHub pull requests on any repository. It finds problems, then either
-**fixes them** or **comments so the author can fix them**. A PR reaches the maintainer queue
+**Apsis is a policy-aware pre-review system for GitHub pull requests.** It combines deterministic checks,
+repository-enforced linting and optional LLM-assisted code review to surface actionable problems before
+human maintainers spend time on a PR. Depending on repository policy, it can leave feedback, publish
+one-click suggestions, or apply supported fixes. It does not approve, merge or close pull requests.
+
+The project includes a read-only desktop console, a Python review engine, and a reusable GitHub Action.
+The privileged review workflow is separated from the untrusted analysis workflow; see [Safety](#safety)
+for the security model and [gui/README.md](gui/README.md) for the console.
 
 ## Apsis Console
 
@@ -14,9 +24,7 @@ never writes to GitHub; the Python engine remains the only writer. See
 
 ![Apsis Console banner](gui/banner.png)
 
-![Apsis primary logo](gui/static/logo.png)
-
-![Brand sheet](gui/brand/brand-sheet.jpg)
+![Apsis Console interface](gui/banner.png)
 
 Release notes live in [CHANGELOG.md](CHANGELOG.md).
 
@@ -116,7 +124,7 @@ In GitHub Actions, use the action's `anthropic-api-key` input.
 Use Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/itsflownium/apsis.git
+git clone https://github.com/mwbreur/apsis.git
 cd apsis
 python3 -m venv .venv
 source .venv/bin/activate
