@@ -326,3 +326,12 @@ pytest -q
 ## License
 
 Apsis is available under the [MIT License](LICENSE).
+
+
+### Release integrity
+
+Tagged releases are validated against the Python, frontend, Rust and Tauri package versions.
+The current Windows NSIS release workflow publishes a SHA-256 manifest, an SPDX source SBOM,
+and GitHub build provenance attestations. The Windows installer is currently **unsigned** unless
+platform signing credentials are configured; provenance is not a substitute for Authenticode
+signing. Windows NSIS is the only currently automated desktop release target.
