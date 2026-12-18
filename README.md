@@ -4,12 +4,6 @@
 
 # Apsis
 
-<div align="center">
-
-<img src="gui/brand/brand-sheet.jpg" alt="Apsis" width="860">
-
-# Apsis
-
 ### Automated GitHub Pull Request Pre-Review Engine & Read-Only Desktop Console
 
 </div>
