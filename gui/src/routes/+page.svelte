@@ -5,6 +5,7 @@
   import { timeAgo, type PrDto, type CheckState } from '../lib/api';
 
   let token = $state('');
+  let githubAppClientId = $state('');
 
   onMount(() => {
     void app.init();
@@ -104,6 +105,32 @@
         <div class="settings-actions">
           <button class="ghost small" onclick={() => void app.openSettings()}>Settings</button>
         </div>
+
+        <div class="field">
+          <span>Or connect with your GitHub App</span>
+          <input
+            bind:value={githubAppClientId}
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="GitHub App client ID"
+          />
+        </div>
+        <button
+          class="ghost"
+          disabled={!githubAppClientId.trim() || app.busy}
+          onclick={() => void app.connectGithubApp(githubAppClientId)}
+        >
+          {app.busy && app.githubAppLogin ? 'Waiting for GitHub authorization…' : 'Continue with GitHub App'}
+        </button>
+        {#if app.githubAppLogin}
+          <div class="banner">
+            <span>
+              Enter code <strong>{app.githubAppLogin.userCode}</strong> at
+              <a href={app.githubAppLogin.verificationUri} target="_blank" rel="noreferrer">{app.githubAppLogin.verificationUri}</a>.
+              This window will finish sign-in automatically. Code expires in {Math.ceil(app.githubAppLogin.expiresIn / 60)} minutes.
+            </span>
+          </div>
+        {/if}
 
         <ul class="fine">
           <li><strong>Repository access</strong>: select the repositories you want to read.</li>
