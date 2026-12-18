@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "v*.*.*"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,14 +22,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check all package versions against tag
-        if: github.event_name == 'push'
         run: python scripts/check_versions.py "${{ github.ref_name }}"
-      - name: Reject manual release without a tag
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          echo "::error::Create and push a vMAJOR.MINOR.PATCH tag to publish a release."
-          exit 1
-
   build-windows:
     name: Build Windows NSIS installer
     needs: validate
