@@ -27,6 +27,15 @@ def test_forbidden_repository_override_is_rejected():
             repository="version: 1\nsettings:\n  checks:\n    ci:\n      required: []\n",
         )
 
+
+def test_organization_requirements_outrank_team_requirements():
+    result = resolve_profiles(
+        "version: 1\\nconstraints:\\n  required:\\n    checks:\\n      lint:\\n        severity: blocking\\n",
+        "version: 1\\nconstraints:\\n  required:\\n    checks:\\n      lint:\\n        severity: advisory\\n",
+        "version: 1\\nsettings: {}\\n",
+    )
+    assert result["effective"]["checks"]["lint"]["severity"] == "blocking"
+
 def test_invalid_profile_version_is_rejected():
     with pytest.raises(ValueError, match="unsupported"):
         resolve_profiles("version: 2\nsettings: {}\n")
