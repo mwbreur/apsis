@@ -26,7 +26,7 @@ never writes to GitHub; the Python engine remains the only writer. See
 
 ![Apsis Console interface](gui/banner.png)
 
-Release notes live in [CHANGELOG.md](CHANGELOG.md).
+Release notes live in [CHANGELOG.md](CHANGELOG.md). The longer-term enterprise priorities and known product gaps are tracked in the [Apsis roadmap](docs/ROADMAP.md).
 
 To enable model reviews, set both `llm.provider` and `llm.review_model` in
 `.github/prereview.yml`. Use the exact model ID your provider exposes. For example:
