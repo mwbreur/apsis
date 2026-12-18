@@ -174,7 +174,7 @@ fn clear_llm_api_key() -> Result<(), String> {
 
 #[tauri::command]
 async fn list_repos(state: State<'_, AppState>) -> Result<Vec<RepoDto>, String> {
-    let api = api_from_state(&state)?;
+    let api = api_from_state(&state).await?;
     api.list_repos(50).await
 }
 
@@ -186,7 +186,7 @@ async fn list_prs(
     limit: Option<u32>,
 ) -> Result<Vec<PrDto>, String> {
     let limit = limit.unwrap_or(30).clamp(1, 100);
-    let api = api_from_state(&state)?;
+    let api = api_from_state(&state).await?;
     api.list_prs(&owner, &name, limit).await
 }
 
@@ -197,7 +197,7 @@ async fn get_pr(
     name: String,
     number: u64,
 ) -> Result<PrDetailDto, String> {
-    let api = api_from_state(&state)?;
+    let api = api_from_state(&state).await?;
     api.get_pr(&owner, &name, number).await
 }
 
@@ -268,7 +268,7 @@ async fn dry_run(
     app: tauri::AppHandle,
     run_id: String,
 ) -> Result<engine::RunOutputDto, String> {
-    let token = token_from_state(&state)
+    let token = token_from_state(&state).await?
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
     engine::dry_run_review(
         engine::DryRunArgs {
