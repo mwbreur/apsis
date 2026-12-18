@@ -239,10 +239,10 @@ class AppState {
     try {
       if (await api.hasToken()) {
         this.account = await api.whoami();
-      }
-      this.repos = await api.repos();
-      if (this.repos[0]) {
-        await this.selectRepo(this.repos[0].nameWithOwner);
+        this.repos = await api.repos();
+        if (this.repos[0]) {
+          await this.selectRepo(this.repos[0].nameWithOwner);
+        }
       }
     } catch (err) {
       this.error = errorMessage(err);

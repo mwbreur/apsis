@@ -2,7 +2,15 @@
 
 All notable changes to Apsis are documented here.
 
-## Unreleased
+## 0.0.2
+
+### Fixed
+
+- The console no longer calls the GitHub API when no token is stored, so the login
+  screen no longer shows "not signed in (no matching entry found in secure storage)"
+  before a key is entered.
+
+## 0.0.1
 
 ### Added
 
