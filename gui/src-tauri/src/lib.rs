@@ -1,4 +1,4 @@
-//! Orbit Console: a read-only Tauri front end over the GitHub API.
+//! Apsis Console: a read-only Tauri front end over the GitHub API.
 //!
 //! The engine (Orbit/prbot) stays the only writer. This app reads repository and PR
 //! metadata plus check runs, and never posts comments, labels, statuses, or commits.

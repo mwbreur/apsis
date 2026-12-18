@@ -25,20 +25,14 @@
   }
 </script>
 
-<svelte:head><title>Orbit Console</title></svelte:head>
+<svelte:head><title>Apsis Console</title></svelte:head>
 
 <div class="shell">
   <header class="topbar">
     <div class="brand">
-      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
-        <ellipse cx="32" cy="32" rx="23" ry="9" fill="none" stroke="currentColor" stroke-width="4.2" transform="rotate(-28 32 32)" />
-        <ellipse cx="32" cy="32" rx="18" ry="7" fill="none" stroke="var(--accent)" stroke-width="2" stroke-opacity="0.6" transform="rotate(64 32 32)" />
-        <circle cx="32" cy="32" r="8" fill="currentColor" />
-        <circle cx="50" cy="17" r="4" fill="var(--accent)" />
-      </svg>
+      <img class="logo" src="/logo.png" alt="Apsis" />
       <div>
-        <strong>Orbit Console</strong>
-        <span>GitHub PR read-only</span>
+        <span>GitHub PR console</span>
       </div>
     </div>
 
@@ -66,7 +60,7 @@
       <section class="card login">
         <h1>Connect GitHub</h1>
         <p class="muted">
-          Orbit Console reads repository and pull-request metadata, plus CI check results.
+          Apsis Console reads repository and pull-request metadata, plus CI check results.
           It does not post comments, labels, statuses, or commits. The token is stored in
           your OS keychain and never sent to the webview.
         </p>
@@ -92,7 +86,7 @@
         <ul class="fine">
           <li><strong>Repository access</strong>: select the repositories you want to read.</li>
           <li><strong>Permissions</strong>: Metadata (read), Contents (read), Pull requests (read), Issues (read), Checks (read), Commit statuses (read), Actions metadata (read).</li>
-          <li><strong>Not needed</strong>: write access, admin, or any scope that lets Orbit post to GitHub.</li>
+          <li><strong>Not needed</strong>: write access, admin, or any scope that lets Apsis post to GitHub.</li>
         </ul>
 
         <p class="muted small">
@@ -376,21 +370,16 @@
     gap: 11px;
   }
 
-  .brand svg {
-    width: 30px;
-    height: 30px;
-    color: var(--accent);
+  .brand img.logo {
+    height: 34px;
+    width: auto;
+    display: block;
   }
 
   .brand div {
     display: flex;
     flex-direction: column;
     line-height: 1.15;
-  }
-
-  .brand strong {
-    font-size: 15px;
-    letter-spacing: 0.01em;
   }
 
   .brand span {

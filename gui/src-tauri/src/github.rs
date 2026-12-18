@@ -189,7 +189,7 @@ pub struct Api {
 impl Api {
     pub fn from_token(token: String) -> Self {
         let client = reqwest::Client::builder()
-            .user_agent("orbit-console")
+            .user_agent("apsis-console")
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .expect("build HTTP client");

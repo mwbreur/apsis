@@ -1,6 +1,6 @@
 //! OS keyring access. The token never reaches the webview or the frontend.
 
-const SERVICE: &str = "orbit-console";
+const SERVICE: &str = "apsis-console";
 const ACCOUNT: &str = "github";
 
 pub fn entry() -> Result<keyring::Entry, String> {

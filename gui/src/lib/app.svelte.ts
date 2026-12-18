@@ -196,7 +196,7 @@ class AppState {
           stars: 12,
           updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
           defaultBranch: 'main',
-          description: 'Orbit pre-reviews GitHub pull requests.'
+          description: 'Apsis Console demo: Orbit pre-reviews GitHub pull requests.',
         },
         {
           nameWithOwner: 'mwbreur/ValkyrieSSH',

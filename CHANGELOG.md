@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Orbit and the Orbit Console are documented here.
+All notable changes to Orbit and the Apsis Console are documented here.
 
 ## Unreleased
 
@@ -9,12 +9,13 @@ All notable changes to Orbit and the Orbit Console are documented here.
 - Read-only Tauri 2 + SvelteKit desktop console (`gui/`) for browsing repositories
   and pull requests, with an `orbit review --dry-run` bridge. The console never
   writes to GitHub; the Python engine remains the only writer.
-- New dashboard-inspired artwork: `gui/banner.png`, the dashboard reference
-  `gui/brand/dashboard.jpg`, and matching icon/logo palette assets.
+- Apsis brand assets extracted from the brand sheet: app icon, primary logo, and
+  GitHub repository banner (`gui/icon.png`, `gui/static/logo.png`, `gui/banner.png`).
 - README screenshots and brand references for the console.
+- Rebuilt desktop installer as `Apsis Console_0.1.0_x64-setup.exe`.
 
 ### Changed
 
-- Console theme moved to the darker dashboard palette (`#0b1020` canvas,
+- Console rebranded to Apsis and moved to the darker dashboard palette (`#0b1020` canvas,
   `#121a28` panels, `#223044` borders) with cyan-blue accents.
-- Banner rebuilt around the dashboard reference image.
+- Banner and logo now use the extracted brand-sheet artwork.

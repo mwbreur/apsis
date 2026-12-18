@@ -1,6 +1,6 @@
-# Orbit Console (spike)
+# Apsis Console
 
-![Orbit Console banner](banner.png)
+![Apsis Console banner](banner.png)
 
 A read-only desktop console for GitHub repositories, intended as the front end for
 Orbit (this repo's pull-request pre-review bot). It lists repositories and open pull
@@ -15,11 +15,16 @@ Python `orbit` engine remains the only writer; the console can run
 The interface uses the dashboard palette: `#0b1020` canvas, `#121a28` panels,
 `#223044` borders, `#e6e9ef` text, and `#27c6f3` / `#429bf4` cyan-blue accents.
 
-![Dashboard reference](brand/dashboard.jpg)
+![Primary logo](static/logo.png)
 
-`icon.png` is the icon source (2048×2048), `static/logo.svg` is the primary mark,
-and `banner.png` is the 1200×400 banner composed from the dashboard reference in
-`brand/dashboard.jpg`. `brand/banner.html` is the banner source.
+![App icon](icon.png)
+
+![Brand sheet](brand/brand-sheet.jpg)
+
+`icon.png` is the 1024×1024 app icon extracted from the brand sheet,
+`static/logo.png` is the primary Apsis logo, and `banner.png` is the GitHub
+repository banner from the bottom of the sheet. Source crops are in `brand/`
+(`icon-src.png`, `primary-logo.png`, `banner-src.png`).
 
 ## Stack
 

@@ -1,14 +1,14 @@
 [package]
-name = "orbit-console"
+name = "apsis-console"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "orbit_console_lib"
+name = "apsis_console_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
-name = "orbit-console"
+name = "apsis-console"
 path = "src/main.rs"
 
 [build-dependencies]
