@@ -1,75 +1,47 @@
-# Apsis roadmap
+# Apsis roadmap and next-release gate
 
-This document records product gaps and proposed capabilities identified during the December 2026 repository review. It is a planning document, not a promise or release commitment.
+This roadmap tracks implementation work from the December 2026 review. A feature is not complete merely because its proposal document exists; the implementation and its checks must be merged before release.
 
-## Current product
+## Implementation PRs in progress
 
-Apsis combines a Python PR pre-review engine, a reusable GitHub Action, optional LLM-assisted review, supported lint autofixes, and a read-only Tauri desktop console. The current workflow is strongest as a repository-level automation tool.
+| Area | Implementation | Remaining before full enterprise capability |
+| --- | --- | --- |
+| Quality and security automation | [PR #9](https://github.com/mwbreur/apsis/pull/9) | Merge after Linux/Windows Python matrix, Rust tests, CodeQL and dependency audit are green. |
+| Release integrity | [PR #10](https://github.com/mwbreur/apsis/pull/10) | Current automated target is Windows NSIS. macOS/Linux builds and platform signing/notarization need native runners and maintainer credentials. |
+| Central policy | [PR #11](https://github.com/mwbreur/apsis/pull/11) | Local-first deterministic resolver is implemented. A trusted remote profile source, organization approval workflow and Console drift UI remain. |
+| Audit history | [PR #12](https://github.com/mwbreur/apsis/pull/12) | Local JSONL history and JSON/CSV export are implemented. Central multi-user storage, retention automation, tamper-evident storage and Console search remain. |
+| GitHub App identity | [PR #13](https://github.com/mwbreur/apsis/pull/13) | Device flow and token refresh are implemented. The maintainer must register a GitHub App and enable Device Flow; each user supplies its Client ID. |
 
-## Enterprise readiness priorities
+## Next-release checklist
 
-### 1. Central policy management
+- [ ] Merge PR #9 only after all Python, Windows, Rust, GUI and security checks pass.
+- [ ] Merge PR #10 after validating the version gate and running the tagged Windows release workflow.
+- [ ] Merge PR #11 after policy precedence, required constraints and forbidden overrides tests pass.
+- [ ] Merge PR #12 after audit redaction, file permissions and JSON/CSV export tests pass.
+- [ ] Merge PR #13 after Rust compilation, frontend checks and device-flow/token-refresh review pass.
+- [ ] Register the GitHub App, enable Device Flow, and verify its read-only permissions before advertising App sign-in.
+- [ ] Confirm the release tag matches Python, npm, Cargo and Tauri versions.
+- [ ] Verify the published SHA-256 manifest, SPDX SBOM and provenance attestation.
+- [ ] Keep the release labeled unsigned until Authenticode signing is configured and verified.
 
-**Gap:** Policy is currently configured per repository in `.github/prereview.yml`. There is no central organization policy profile or policy-drift dashboard.
+## Enterprise features not yet complete
 
-**Proposed capability:**
-- Organization/team policy profiles with explicit per-repository overrides.
-- Effective-policy view showing where each setting comes from.
-- Drift reports for disabled checks, weakened severities, missing analysis workflows, and unsupported configurations.
-- Versioned policy changes with review/approval controls.
+### Central policy management
+The resolver is local-first and does not fetch organization policy itself. The next stage needs a GitHub App-backed or administrator-controlled source, immutable policy revision pinning, drift detection and a Console view. A PR must never supply the trusted policy used to evaluate itself.
 
-### 2. Auditable review history
+### Auditable review history
+The JSONL event log is intentionally local and allow-listed. A future central store must enforce organization/repository boundaries, retention and deletion, actor attribution, secret redaction, append-only/tamper-evident semantics and export authorization.
 
-**Gap:** The current console focuses on live repository and pull-request state. It does not provide a durable organization-wide history of review decisions and configuration changes.
+### Multi-platform releases
+Only Windows NSIS is configured today. macOS and Linux must be added as explicit supported targets only after native build, install and smoke tests are available. Signing/notarization credentials must be protected from pull-request workflows.
 
-**Proposed capability:**
-- Searchable review-run history keyed by repository, PR, commit SHA, and timestamp.
-- Record check outcomes, finding identifiers, model/provider metadata, configuration revision, posting identity, and actions taken.
-- Exportable JSON/CSV evidence for compliance workflows.
-- Configurable retention and redaction; never persist access tokens or unnecessary source/prompt content.
+### Enterprise access control
+The desktop Console remains a read-only client. It must not receive a GitHub App private key. Role-based policy administration requires a trusted service/API and must not be simulated by local UI flags.
 
-### 3. Release and software supply-chain assurance
-
-**Gap:** Desktop packaging is currently configured for the Windows NSIS target. Release assets should be accompanied by verifiable build metadata.
-
-**Proposed capability:**
-- Automated builds for each officially supported desktop platform.
-- SHA-256 checksums, SBOMs, and build provenance/attestations.
-- Platform signing/notarization when credentials are configured, with clear unsigned-build labeling.
-- Automated version consistency checks across Python, frontend, Rust, and release tags.
-
-### 4. Broader quality and security automation
-
-**Gap:** The current test workflow runs the Python suite and Ruff. The desktop frontend and Rust code need dedicated CI coverage, and the repository has no visible dedicated dependency/security scanning workflow.
-
-**Proposed capability:**
-- GUI type-check and production-build CI, plus Rust tests on supported runners.
-- Dependency update and vulnerability review automation.
-- Static analysis and secret scanning with actionable, non-duplicated reporting.
-- Optional SBOM/license policy checks for release builds.
-
-### 5. Enterprise identity and access controls
-
-**Gap:** The desktop console currently connects using a personal access token. The review workflow supports GitHub App identity, but the GUI does not expose a managed GitHub App/device authorization experience or role-specific console access.
-
-**Proposed capability:**
-- GitHub App installation-based authentication where practical.
-- Least-privilege permission presets and an in-app permission explanation.
-- Distinct auditor, maintainer, and policy-administrator capabilities if a central service is introduced.
-- Clear separation between read-only console access and the engine's optional write permissions.
-
-## Suggested delivery order
-
-1. **Foundation:** complete GUI/Rust CI, dependency/security scanning, release version checks, and documented support matrix.
-2. **Trust:** signed release artifacts, checksums, SBOM, and provenance.
-3. **Governance:** central policy profiles and policy drift reporting.
-4. **Auditability:** durable review history and export.
-5. **Identity:** organization-aware GitHub App and role-based administration.
-
-## Product boundaries to preserve
+## Product boundaries
 
 - The privileged workflow must never execute untrusted pull-request code.
 - Analysis artifacts remain untrusted and must be validated against the current PR head.
 - LLM findings remain advisory unless a repository explicitly opts into stricter policy.
-- Apsis must not approve, merge, or close pull requests automatically.
+- Apsis must not approve, merge or close pull requests automatically.
 - The standalone per-repository workflow must remain viable without a hosted control plane.
