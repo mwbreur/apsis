@@ -20,12 +20,14 @@ import re
 import subprocess
 import sys
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import yaml
 
 from . import __version__, analyzer, apsis_env
 from .commands import handle_comment
 from .config import parse_config
+from .audit import append_event, export_events, make_event
 from .github import GitHub
 from .runner import render_report, review_pr, sweep
 from .workspace import server_url
@@ -109,10 +111,28 @@ def _local_analyzer(gh: GitHub, workspace: str | None, enabled: bool):
     return run
 
 
+def _record_audit(path: str | None, gh: GitHub, results: list[dict]) -> None:
+    if not path:
+        return
+    run_id = str(uuid4())
+    for result in results:
+        repo = result.get("repo")
+        number = result.get("number")
+        if not repo or number is None:
+            continue
+        try:
+            pr = gh.get_pr(repo, number, with_files=False)
+            head_sha = pr.head_sha
+        except Exception:
+            head_sha = None
+        append_event(path, make_event(repo, number, head_sha, result, __version__, run_id))
+
+
 def cmd_review(args, gh: GitHub) -> int:
     res = review_pr(gh, args.repo, args.number, workspace=args.workspace, force=args.force,
                     include_drafts=args.force or args.fresh_model, force_fix=args.fix, fresh_model=args.fresh_model,
                     analyze_fn=_local_analyzer(gh, args.workspace, not args.no_lint))
+    _record_audit(args.audit_log, gh, [res])
     _print_result(res, verbose=args.dry_run or args.verbose)
     return 1 if res.get("error") else 0
 
@@ -121,6 +141,7 @@ def cmd_sweep(args, gh: GitHub) -> int:
     results = sweep(gh, args.repo, limit=args.limit, workspace=args.workspace, force=args.force,
                     on_result=lambda r: _print_result(r, verbose=args.verbose),
                     analyze_fn=_local_analyzer(gh, args.workspace, not args.no_lint))
+    _record_audit(args.audit_log, gh, results)
     if args.report:
         with open(args.report, "w", encoding="utf-8") as fh:
             fh.write(render_report(args.repo, results))
@@ -324,6 +345,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="use Git's stored HTTPS credential for a local review or sweep")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    ae = sub.add_parser("audit-export", help="export a local JSONL audit log")
+    ae.add_argument("source")
+    ae.add_argument("destination")
+    ae.add_argument("--format", choices=("json", "csv"), required=True)
+
     r = sub.add_parser("review", help="review one PR")
     r.add_argument("repo")
     r.add_argument("number", type=int)
@@ -331,6 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--fresh-model", action="store_true", help="request new model output for this PR")
     r.add_argument("--fix", action="store_true", help="try to commit automatic fixes")
     r.add_argument("--no-lint", action="store_true", help="do not run the repo's linters locally")
+    r.add_argument("--audit-log", help="append secret-free review metadata to a local JSONL file")
 
     s = sub.add_parser("sweep", help="review all open PRs")
     s.add_argument("repo")
@@ -338,6 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true")
     s.add_argument("--report", help="write a markdown backlog report to this file")
     s.add_argument("--no-lint", action="store_true", help="do not run the repo's linters locally")
+    s.add_argument("--audit-log", help="append secret-free review metadata to a local JSONL file")
 
     pp = sub.add_parser("prepare", help="analysis job step 1: fetch PR data and git objects")
     pp.add_argument("repo")
@@ -366,6 +394,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--use-git-credentials is available for review and sweep")
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
+    if args.cmd == "audit-export":
+        count = export_events(args.source, args.destination, args.format)
+        print(f"exported {count} audit event(s) to {args.destination}")
+        return 0
     if args.cmd == "llm-check":
         return cmd_llm_check(args)
     if args.cmd == "config":
