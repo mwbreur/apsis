@@ -1,22 +1,23 @@
+<div align="center">
+
+<img src="gui/brand/brand-sheet.jpg" alt="Apsis" width="860">
+
 # Apsis
 
-<img src="gui/static/logo.png" alt="Apsis logo" width="240" height="112">
+### Automated GitHub Pull Request Pre-Review Engine &amp; Read-Only Desktop Console
+
+</div>
 
 Apsis pre-reviews GitHub pull requests on any repository. It finds problems, then either
 **fixes them** or **comments so the author can fix them**. A PR reaches the maintainer queue
+only once it is clean and ready.
 
 ## Apsis Console
 
-A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests
-and running `apsis review --dry-run` or a repository-wide `apsis sweep --dry-run`. It
-never writes to GitHub; the Python engine remains the only writer. See
-[gui/README.md](gui/README.md) for run/auth notes.
-
-![Apsis Console banner](gui/banner.png)
-
-![Apsis primary logo](gui/static/logo.png)
-
-![Brand sheet](gui/brand/brand-sheet.jpg)
+A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests,
+running `apsis review --dry-run` or a repository-wide `apsis sweep --dry-run`, testing LLM
+endpoints, and watching live engine progress. It never writes to GitHub; the Python engine
+remains the only writer. See [gui/README.md](gui/README.md) for run and auth notes.
 
 Release notes live in [CHANGELOG.md](CHANGELOG.md).
 
@@ -116,7 +117,7 @@ In GitHub Actions, use the action's `anthropic-api-key` input.
 Use Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/itsflownium/apsis.git
+git clone https://github.com/mwbreur/apsis.git
 cd apsis
 python3 -m venv .venv
 source .venv/bin/activate
@@ -206,8 +207,7 @@ On a dedicated review runner, the action also reads `APSIS_LLM_BASE_URL` and `AP
 from the runner's environment. Explicit action inputs take precedence. With `setup-python: "false"`,
 the action builds an isolated environment using the runner's `python3` (3.10 or newer). This
 repository's installed workflow uses `APSIS_REVIEW_RUNNER` as an optional repository variable for a
-runner serving Hermes locally when analysis completes. Existing installations can also supply the
-older setting prefix where it is listed as a workflow fallback.
+runner serving Hermes locally when analysis completes.
 
 If you don't run the analysis workflow, set `analysis: {required: false}` in `.github/prereview.yml`.
 Otherwise PRs stay "waiting for lint results".
