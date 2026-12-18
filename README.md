@@ -4,22 +4,42 @@
 
 # Apsis
 
-### Automated GitHub Pull Request Pre-Review Engine &amp; Read-Only Desktop Console
+<div align="center">
+
+<img src="gui/brand/brand-sheet.jpg" alt="Apsis" width="860">
+
+# Apsis
+
+### Automated GitHub Pull Request Pre-Review Engine & Read-Only Desktop Console
 
 </div>
 
-Apsis pre-reviews GitHub pull requests on any repository. It finds problems, then either
-**fixes them** or **comments so the author can fix them**. A PR reaches the maintainer queue
-only once it is clean and ready.
+[![Python tests](https://github.com/mwbreur/apsis/actions/workflows/test.yml/badge.svg)](https://github.com/mwbreur/apsis/actions/workflows/test.yml)
+[![GUI checks](https://github.com/mwbreur/apsis/actions/workflows/gui.yml/badge.svg)](https://github.com/mwbreur/apsis/actions/workflows/gui.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+<img src="gui/static/logo.png" alt="Apsis logo" width="240" height="112">
+
+**Apsis is a policy-aware pre-review system for GitHub pull requests.** It combines deterministic checks,
+repository-enforced linting and optional LLM-assisted code review to surface actionable problems before
+human maintainers spend time on a PR. Depending on repository policy, it can leave feedback, publish
+one-click suggestions, or apply supported fixes. It does not approve, merge or close pull requests.
+
+The project includes a read-only desktop console, a Python review engine, and a reusable GitHub Action.
+The privileged review workflow is separated from the untrusted analysis workflow; see [Safety](#safety)
+for the security model and [gui/README.md](gui/README.md) for the console.
 
 ## Apsis Console
 
-A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests,
-running `apsis review --dry-run` or a repository-wide `apsis sweep --dry-run`, testing LLM
-endpoints, and watching live engine progress. It never writes to GitHub; the Python engine
-remains the only writer. See [gui/README.md](gui/README.md) for run and auth notes.
+A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests, running
+`apsis review --dry-run` or a repository-wide `apsis sweep --dry-run`, testing LLM endpoints, and
+watching live engine progress. It never writes to GitHub; the Python engine remains the only writer.
+See [gui/README.md](gui/README.md) for run and auth notes.
 
-Release notes live in [CHANGELOG.md](CHANGELOG.md).
+![Apsis Console banner](gui/banner.png)
+
+Release notes live in [CHANGELOG.md](CHANGELOG.md). The longer-term enterprise priorities and known
+product gaps are tracked in the [Apsis roadmap](docs/ROADMAP.md).
 
 To enable model reviews, set both `llm.provider` and `llm.review_model` in
 `.github/prereview.yml`. Use the exact model ID your provider exposes. For example:
