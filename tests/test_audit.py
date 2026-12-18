@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -15,7 +16,8 @@ def test_audit_record_is_allowlisted_and_has_stable_trace_fields(tmp_path):
     path = tmp_path / "audit" / "runs.jsonl"
     append_event(path, event)
     assert read_events(path) == [event]
-    assert path.stat().st_mode & 0o077 == 0
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o077 == 0
 
 
 def test_audit_export_supports_json_and_csv(tmp_path):
