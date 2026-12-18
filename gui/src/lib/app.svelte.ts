@@ -178,6 +178,7 @@ function isAuthFailure(message: string): boolean {
 
 class AppState {
   account = $state<AccountDto | null>(null);
+  githubAppLogin = $state<{ userCode: string; verificationUri: string; expiresIn: number; interval: number } | null>(null);
   repos = $state<RepoDto[]>([]);
   repoQuery = $state('');
   selectedRepo = $state<string | null>(null);
@@ -342,19 +343,58 @@ class AppState {
           this.error = errorMessage(err);
         }
       } catch (err) {
-            this.account = null;
-            this.githubSaved = await api.hasToken().catch(() => false);
-            this.authError = this.githubSaved
-              ? `${errorMessage(err)} Your saved token will be retried on the next start.`
-              : errorMessage(err);
-            this.error = errorMessage(err);
-          } finally {
+              this.account = null;
+              this.githubSaved = await api.hasToken().catch(() => false);
+              this.authError = this.githubSaved
+                ? `${errorMessage(err)} Your saved token will be retried on the next start.`
+                : errorMessage(err);
+              this.error = errorMessage(err);
+            } finally {
+              this.busy = false;
+            }
+          }
+
+    async connectGithubApp(clientId: string): Promise<void> {
+      this.busy = true;
+      this.error = null;
+      this.githubAppLogin = null;
+      try {
+        if (!isTauri()) throw new Error('GitHub App sign-in is available in the desktop app.');
+        const started = await api.startGithubAppLogin(clientId);
+        this.githubAppLogin = {
+          userCode: started.user_code,
+          verificationUri: started.verification_uri,
+          expiresIn: started.expires_in,
+          interval: started.interval
+        };
+        await api.openExternal(started.verification_uri);
+        const deadline = Date.now() + started.expires_in * 1000;
+        let interval = started.interval;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => window.setTimeout(resolve, interval * 1000));
+          const result = await api.pollGithubAppLogin();
+          interval = result.interval;
+          if (result.complete && result.account) {
+            this.account = result.account;
+            this.repos = await api.repos();
+            this.demo = false;
+            this.githubAppLogin = null;
+            if (this.repos[0]) await this.selectRepo(this.repos[0].nameWithOwner);
+            return;
+          }
+        }
+        throw new Error('GitHub device code expired. Start the login again.');
+      } catch (err) {
+        this.account = null;
+        this.error = errorMessage(err);
+        this.githubAppLogin = null;
+      } finally {
         this.busy = false;
       }
     }
 
-      async selectRepo(repo: string): Promise<void> {
-        this.selectedRepo = repo;
+    async selectRepo(repo: string): Promise<void> {
+      this.selectedRepo = repo;
     this.prs = [];
     this.selectedNumber = null;
     this.detail = null;
