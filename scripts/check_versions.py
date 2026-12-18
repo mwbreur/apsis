@@ -5,10 +5,23 @@ from __future__ import annotations
 import json
 import re
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def toml_section_version(path: Path, section: str) -> str:
+    current_section = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            current_section = stripped[1:-1]
+            continue
+        if current_section == section:
+            match = re.fullmatch(r'version\s*=\s*"([^"]+)"\s*(?:#.*)?', stripped)
+            if match:
+                return match.group(1)
+    raise ValueError(f"version not found in [{section}] in {path}")
 
 
 def main() -> int:
@@ -20,18 +33,13 @@ def main() -> int:
         print(f"invalid release tag: {tag!r}; expected vMAJOR.MINOR.PATCH", file=sys.stderr)
         return 2
     expected = tag[1:]
-    with (ROOT / "pyproject.toml").open("rb") as stream:
-        python_version = tomllib.load(stream)["project"]["version"]
-    frontend_version = json.loads((ROOT / "gui/package.json").read_text())["version"]
-    with (ROOT / "gui/src-tauri/Cargo.toml").open("rb") as stream:
-        rust_version = tomllib.load(stream)["package"]["version"]
-    tauri_version = json.loads((ROOT / "gui/src-tauri/tauri.conf.json").read_text())["version"]
-
     versions = {
-        "pyproject.toml": python_version,
-        "gui/package.json": frontend_version,
-        "gui/src-tauri/Cargo.toml": rust_version,
-        "gui/src-tauri/tauri.conf.json": tauri_version,
+        "pyproject.toml": toml_section_version(ROOT / "pyproject.toml", "project"),
+        "gui/package.json": json.loads((ROOT / "gui/package.json").read_text(encoding="utf-8"))["version"],
+        "gui/src-tauri/Cargo.toml": toml_section_version(ROOT / "gui/src-tauri/Cargo.toml", "package"),
+        "gui/src-tauri/tauri.conf.json": json.loads(
+            (ROOT / "gui/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+        )["version"],
     }
     mismatches = {name: version for name, version in versions.items() if version != expected}
     if mismatches:
