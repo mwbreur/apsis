@@ -52,7 +52,13 @@ jobs:
         working-directory: gui
         shell: bash
         run: |
-          pushd src-tauri/target/release/bundle/appimage
+          BUNDLE_DIR="src-tauri/target/release/bundle/appimage"
+          if [ ! -d "$BUNDLE_DIR" ] || [ -z "$(ls -A "$BUNDLE_DIR")" ]; then
+            echo "::error::No files found in $BUNDLE_DIR"
+            find src-tauri/target/release/bundle -maxdepth 4 -type f 2>/dev/null || true
+            exit 1
+          fi
+          pushd "$BUNDLE_DIR"
           sha256sum * > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
