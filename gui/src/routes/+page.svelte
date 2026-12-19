@@ -3,41 +3,232 @@
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { timeAgo, type PrDto, type CheckState } from '../lib/api';
-
+  
   let token = $state('');
   let githubAppClientId = $state('');
-
+  
+  // Pagination state
+  let reposPage = $state(1);
+  let perPage = $state(20);
+  let prsPage = $state(1);
+  let totalRepos = $state(0);
+  let totalPages = $state(0);
+  
+  // Filter/sort state
+  let repoFilter = $state<'all' | 'private' | 'public'>('all');
+  let prFilter = $state<'open' | 'closed' | 'merged' | 'draft'>('open');
+  let sortBy = $state<'updated' | 'oldest' | 'checks' | 'files'>('updated');
+  let sortDir = $state<'asc' | 'desc'>('desc');
+  
+  // Saved views persistence
+  const VIEWS_KEY = 'apsis-saved-views';
+  let savedViews = $state<'needs-attention' | 'failing-checks' | 'drafts' | 'recently-updated'>('needs-attention');
+  let viewTimestamp = $state<Date | null>(null);
+  
   onMount(() => {
     void app.init();
+    // Restore saved view from localStorage
+    const stored = localStorage.getItem(VIEWS_KEY);
+    if (stored) {
+      savedViews = stored as typeof savedViews;
+      viewTimestamp = new Date();
+    }
   });
-
+  
   function open(url: string): void {
     window.open(url, '_blank', 'noopener');
   }
-
+  
   function mergeText(value: boolean | null): string {
     if (value === true) return 'mergeable';
     if (value === false) return 'conflicts';
     return 'merge unknown';
   }
-
+  
   function dot(state: CheckState): string {
     return state;
   }
-
+  
   function formatLog(log: { stdout: string; stderr: string }): string {
     return `--- stdout ---\n${log.stdout}${log.stderr ? `\n--- stderr ---\n${log.stderr}` : ''}`;
   }
+  
+  // Save view to localStorage
+  function saveView(): void {
+    localStorage.setItem(VIEWS_KEY, savedViews);
+    viewTimestamp = new Date();
+  }
+  
+  // Compute filtered/sorted repos
+  function get filteredRepos() {
+    const all = app.repos || [];
+    let filtered = all;
+    
+    // Apply filter
+    if (repoFilter !== 'all') {
+      filtered = filtered.filter(r => r.private === (repoFilter === 'private'));
+    }
+    
+    // Apply sort
+    filtered.sort((a, b) => {
+      let aVal: any, bVal: any;
+      switch (sortBy) {
+        case 'updated':
+          aVal = new Date(a.updatedAt).getTime();
+          bVal = new Date(b.updatedAt).getTime();
+          break;
+        case 'oldest':
+          aVal = new Date(a.updatedAt).getTime();
+          bVal = new Date(b.updatedAt).getTime();
+          break;
+        case 'checks':
+          aVal = (a.checkState || 'pending').localeCompare(b.checkState || 'pending');
+          bVal = (b.checkState || 'pending').localeCompare(a.checkState || 'pending');
+          break;
+        case 'files':
+          aVal = a.changedFiles ?? 0;
+          bVal = b.changedFiles ?? 0;
+          break;
+      }
+      if (sortDir === 'desc') {
+        const tmp = aVal; aVal = bVal; bVal = tmp;
+      }
+      return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+    });
+    
+    // Apply pagination
+    const start = (reposPage - 1) * perPage;
+    const end = start + perPage;
+    return filtered.slice(start, end);
+  }
+  
+  // Compute filtered PRs for selected repo
+  function get filteredPrs() {
+    if (!app.selectedRepo) return [];
+    const all = app.prs || [];
+    let filtered = all.filter(pr => pr.baseRef?.startsWith(app.selectedRepo.split('/')[2] || '') || pr.headRef?.includes(app.selectedRepo.split('/')[2] || '') || true);
+    
+    // Apply PR filter
+    if (prFilter === 'closed') {
+      filtered = filtered.filter(pr => pr.state === 'closed' || pr.merged);
+    } else if (prFilter === 'merged') {
+      filtered = filtered.filter(pr => pr.merged);
+    } else if (prFilter === 'draft') {
+      filtered = filtered.filter(pr => pr.draft);
+    }
+    
+    // Apply sort
+    filtered.sort((a, b) => {
+      let aVal: any, bVal: any;
+      switch (sortBy) {
+        case 'updated':
+          aVal = new Date(a.updatedAt).getTime();
+          bVal = new Date(b.updatedAt).getTime();
+          break;
+        case 'oldest':
+          aVal = new Date(a.updatedAt).getTime();
+          bVal = new Date(b.updatedAt).getTime();
+          break;
+        case 'checks':
+          aVal = (a.checks || 'pending').localeCompare(b.checks || 'pending');
+          bVal = (b.checks || 'pending').localeCompare(a.checks || 'pending');
+          break;
+        case 'files':
+          aVal = a.changedFiles ?? 0;
+          bVal = b.changedFiles ?? 0;
+          break;
+      }
+      if (sortDir === 'desc') {
+        const tmp = aVal; aVal = bVal; bVal = tmp;
+      }
+      return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
+    });
+    
+    // Apply pagination
+    const start = (prsPage - 1) * perPage;
+    const end = start + perPage;
+    return filtered.slice(start, end);
+  }
+  
+  async function loadRepos(): Promise<void> {
+    if (app.busy) return;
+    $: app.busy = true;
+    try {
+      await app.loadRepos({ page: reposPage, per_page: perPage, filter: repoFilter });
+      // Compute total pages after data loads
+      totalPages = Math.ceil((app.totalRepos || 0) / perPage);
+      if (reposPage > totalPages && totalPages > 0) {
+        reposPage = totalPages;
+      }
+    } catch (e) {
+      app.error = `Failed to load repositories: ${e}`;
+    } finally {
+      $: app.busy = false;
+    }
+  }
+  
+  async function loadPrs(): Promise<void> {
+    if (app.busy || !app.selectedRepo) return;
+    $: app.busy = true;
+    try {
+      await app.loadPrs({ page: prsPage, per_page: perPage, filter: prFilter, sortBy, sortDir });
+    } catch (e) {
+      app.prsError = `Failed to load pull requests: ${e}`;
+    } finally {
+      $: app.busy = false;
+    }
+  }
+  
+  async function loadMoreRepos(): Promise<void> {
+    if (app.busy || reposPage >= totalPages) return;
+    reposPage++;
+    await loadRepos();
+  }
+  
+  function prevPage(): void {
+    if (reposPage > 1) reposPage--;
+  }
+  
+  function nextPage(): void {
+    if (reposPage < totalPages) reposPage++;
+  }
+  
+  function setRepoFilter(f: typeof repoFilter): void {
+    repoFilter = f;
+    reposPage = 1;
+    loadRepos();
+  }
+  
+  function setPrFilter(f: typeof prFilter): void {
+    prFilter = f;
+    prsPage = 1;
+    loadPrs();
+  }
+  
+  function setSortBy(s: typeof sortBy): void {
+    // Cycle direction if same sort
+    if (sortBy === s) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+    else { sortBy = s; sortDir = 'desc'; }
+    if (app.selectedRepo) loadPrs();
+    else loadRepos();
+  }
+  
+  function setPrSortBy(s: typeof sortBy): void {
+    if (sortBy === s) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+    else { sortBy = s; sortDir = 'desc'; }
+    loadPrs();
+  }
+  
+  function saveView(): void {
+    localStorage.setItem(VIEWS_KEY, savedViews);
+    viewTimestamp = new Date();
+  }
+  
+  function setView(v: typeof savedViews): void {
+    savedViews = v;
+    saveView();
+  }
 </script>
-
-<svelte:window
-      onkeydown={(event) => {
-        if (event.key === 'Escape' && app.settingsOpen) app.closeSettings();
-        if (event.key === 'Escape' && app.selectedNumber) app.closeDetail();
-      }}
-    />
-
-<svelte:head><title>Apsis Console</title></svelte:head>
 
 <div class="shell">
   <header class="topbar">
@@ -47,7 +238,7 @@
         <span>Apsis Console</span>
       </div>
     </div>
-
+    
     <div class="account">
       {#if app.account}
         {#if app.account.avatarUrl}
@@ -64,15 +255,15 @@
       {/if}
     </div>
   </header>
-
-  {#if app.error}
+  
+  {if app.error}
     <div class="banner error">
       <span>{app.error}</span>
       <button onclick={() => void app.init()}>Retry</button>
     </div>
   {/if}
-
-  {#if !app.account}
+  
+  {if !app.account}
     <main class="center">
       <section class="card login">
         <h1>Connect GitHub</h1>
@@ -89,7 +280,7 @@
           It does not post comments, labels, statuses, or commits. The token is stored in
           your OS keychain and never sent to the webview.
         </p>
-
+        
         <label class="field">
           <span>Fine-grained personal access token</span>
           <input
@@ -103,14 +294,15 @@
             }}
           />
         </label>
-
+        
         <button class="primary" disabled={!token || app.busy} onclick={() => void app.connect(token)}>
           {app.busy ? 'Connecting…' : 'Connect and load repositories'}
         </button>
+        
         <div class="settings-actions">
           <button class="ghost small" onclick={() => void app.openSettings()}>Settings</button>
         </div>
-
+        
         <div class="field">
           <span>Or connect with your GitHub App</span>
           <input
@@ -136,13 +328,11 @@
             </span>
           </div>
         {/if}
-
         <ul class="fine">
           <li><strong>Repository access</strong>: select the repositories you want to read.</li>
           <li><strong>Permissions</strong>: Metadata (read), Contents (read), Pull requests (read), Issues (read), Checks (read), Commit statuses (read), Actions metadata (read).</li>
           <li><strong>Not needed</strong>: write access, admin, or any scope that lets Apsis post to GitHub.</li>
         </ul>
-
         <p class="muted small">
           A classic token with <code>repo</code> read-only works too, but grants more than this app needs.
         </p>
@@ -154,27 +344,56 @@
         <div class="panel-head">
           <h2>Repositories</h2>
           <span class="count">{app.repos.length}</span>
-        </div>
-        <input class="search" bind:value={app.repoQuery} placeholder="Filter repositories" />
-        <div class="repo-list">
-          {#each app.filteredRepos as repo (repo.nameWithOwner)}
-            <button
-              class="repo"
-              class:active={app.selectedRepo === repo.nameWithOwner}
-              onclick={() => void app.selectRepo(repo.nameWithOwner)}
-            >
-              <span class="repo-name">{repo.nameWithOwner}</span>
-              <span class="repo-sub">
-                {repo.private ? 'private' : 'public'} · ★ {repo.stars} · {timeAgo(repo.updatedAt)}
-              </span>
-              {#if repo.description}<span class="repo-desc">{repo.description}</span>{/if}
-            </button>
-          {:else}
+          
+          <div style="margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+            <select class="search small" on:change={($event) => setRepoFilter($event.target.value as any)}>
+              <option value="all">All repositories</option>
+              <option value="private">Private only</option>
+              <option value="public">Public only</option>
+            </select>
+            <select class="search small" on:change={($event) => setSortBy($event.target.value as any)}>
+              <option value="updated">Sort by recently updated</option>
+              <option value="oldest">Sort by oldest</option>
+              <option value="checks">Sort by check state</option>
+              <option value="files">Sort by changed files</option>
+            </select>
+            <span class="small">{sortDir === 'asc' ? '↑' : '↓'}</span>
+          </div>
+          
+          {#if app.repos.length === 0 && !app.busy}
             <p class="muted small">No repositories match that filter.</p>
-          {/each}
+          {/if}
+          
+          {#if app.busy}
+            <p class="muted small">Loading repositories…</p>
+          {:else}
+            <div class="repo-list">
+              {#each filteredRepos as repo (repo.nameWithOwner)}
+                <button
+                  class="repo"
+                  class:active={app.selectedRepo === repo.nameWithOwner}
+                  onclick={() => void app.selectRepo(repo.nameWithOwner)}
+                >
+                  <span class="repo-name">{repo.nameWithOwner}</span>
+                  <span class="repo-sub">
+                    {repo.private ? 'private' : 'public'} · ★ {repo.stars} · {timeAgo(repo.updatedAt)}
+                  </span>
+                  {#if repo.description}<span class="repo-desc">{repo.description}</span>{/if}
+                </button>
+              {/each}
+              
+              {#if totalPages > 1}
+                <div class="pagination" style="margin-top: 10px; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px;">
+                  <button class="ghost small" on:click={prevPage} disabled={reposPage <= 1}>← Prev</button>
+                  <span>{reposPage} of {totalPages}</span>
+                  <button class="ghost small" on:click={nextPage} disabled={reposPage >= totalPages}>Next →</button>
+                </div>
+              {/if}
+            </div>
+          {/if}
         </div>
       </aside>
-
+      
       <section class="prs">
         <div class="panel-head row">
           <div>
@@ -192,7 +411,7 @@
             </button>
           </div>
         </div>
-
+        
         {#if app.prsError}
           <div class="banner error">
             <span>{app.prsError}</span>
@@ -211,10 +430,10 @@
             {/each}
           </div>
         {:else if app.prs.length === 0}
-          <div class="empty">No open pull requests in this repository.</div>
+          <div class="empty">No pull requests in this repository.</div>
         {:else}
           <div class="pr-list">
-            {#each app.prs as pr (pr.number)}
+            {#each filteredPrs as pr (pr.number)}
               <button
                 class="pr"
                 class:active={app.selectedNumber === pr.number}
@@ -236,7 +455,7 @@
                   {#if pr.labels.length > 0}
                     <span class="labels">
                       {#each pr.labels.slice(0, 2) as label}
-                        <span class="label" style:background={'#' + label.color}>{label.name}</span>
+                        <span class="label" style:background="{'#' + label.color}">{label.name}</span>
                       {/each}
                     </span>
                   {/if}
@@ -244,9 +463,19 @@
               </button>
             {/each}
           </div>
+          
+          {#if app.prs.length > (prsPage - 1) * perPage + perPage}
+            <div class="pagination" style="margin-top: 8px; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px;">
+              <button class="ghost small" on:click={() => prsPage > 1 ? prsPage-- : null}>← Prev</button>
+              <span>{prsPage} of {Math.ceil((app.prs.length || 0) / perPage)}</span>
+              <button class="ghost small" on:click={() => prsPage++}>Next →</button>
+            </div>
+          {/if}
+        {:else}
+          <div class="empty">No open pull requests in this repository.</div>
         {/if}
       </section>
-
+      
       {#if app.selectedNumber !== null}
         <aside class="detail">
           {#if app.detailLoading}
@@ -264,8 +493,7 @@
                   const pr = app.prs.find((item: PrDto) => item.number === app.selectedNumber);
                   if (pr) void app.selectPr(pr);
                 }}
-              >
-                Retry
+                >Retry
               </button>
             </div>
           {:else if app.detail}
@@ -276,7 +504,7 @@
               </div>
               <button class="ghost small" onclick={() => void app.openDetail(app.detail!.url)}>Open on GitHub</button>
             </div>
-
+            
             <div class="detail-meta">
               <span>{app.detail.author}</span>
               <span>{app.detail.baseRef} ← {app.detail.headRef}</span>
@@ -291,7 +519,7 @@
                 <span class="badge">merge unknown</span>
               {/if}
             </div>
-
+            
             <section class="block">
               <div class="block-head">
                 <h3>Checks</h3>
@@ -304,7 +532,7 @@
                 <div>
                   <strong>{app.detail.checks.state}</strong>
                   <div class="muted small">
-                    {app.detail.checks.succeeded} passing · {app.detail.checks.failed} failing · {app.detail.checks.pending} pending
+                    {app.detail.checks.succeeding} passing · {app.detail.checks.failing} failing · {app.detail.checks.pending} pending
                   </div>
                 </div>
               </div>
@@ -323,13 +551,12 @@
                 {/each}
               </div>
             </section>
-
+            
             <section class="block">
               <div class="block-head">
                 <h3>Dry run</h3>
                 <span class="muted small">writes nothing</span>
               </div>
-
               <div class="dryrun-grid">
                 <label class="field wide">
                   <span>Workspace clone (optional)</span>
@@ -344,21 +571,18 @@
                   <input bind:value={app.engineArgsText} placeholder="run apsis" spellcheck="false" />
                 </label>
               </div>
-
               <button class="primary small" disabled={app.dryRunRunning} onclick={() => void app.runDryRun()}>
                 {app.dryRunRunning ? 'Running engine…' : 'Run dry run'}
               </button>
-              <button class="small" disabled={!app.dryRunRunning} onclick={() => void app.cancelDryRun()}>
-                Cancel
-              </button>
-
+              <button class="small" disabled={!app.dryRunRunning} onclick={() => void app.cancelDryRun()}>Cancel</button>
+              
               <div class="settings-actions">
                 <button class="small" onclick={() => void app.locateEngine()} disabled={app.engineLocating}>
                   {app.engineLocating ? 'Locating…' : 'Locate engine'}
                 </button>
                 {#if app.engineError}<div class="banner error"><span>{app.engineError}</span></div>{/if}
               </div>
-
+              
               {#if app.dryRunError}
                 <div class="banner error"><span>{app.dryRunError}</span></div>
               {/if}
@@ -367,14 +591,13 @@
                   <span>Engine output was truncated; the final text shows the head and tail.</span>
                 </div>
               {/if}
-
               <p class="muted small">
                 If <code>apsis</code> is not on PATH, click <strong>Locate engine</strong>. If that
                 fails, install it with <code>pip install .</code> or
                 <code>uv tool install .</code>, or paste the full path to
-                <code>apsis.exe</code> in the Engine field.
+                <code>apsis.exe</code> in the engine field.
               </p>
-
+              
               {#if app.dryRunRunning || app.dryRunLog.stdout || app.dryRunLog.stderr || app.dryRunOutput}
                 <div class="dryrun-live">
                   <div class="dryrun-status">
@@ -400,64 +623,19 @@
                 </p>
               {/if}
             </section>
-
-            <section class="block">
-              <div class="block-head">
-                <h3>Repository check</h3>
-                <span class="muted small">open PRs · dry run</span>
-              </div>
-
-              <div class="dryrun-grid">
-                <label class="field">
-                  <span>Max pull requests</span>
-                  <input type="number" min="1" max="100" bind:value={app.repoLimit} />
-                </label>
-              </div>
-
-              <button class="primary small" disabled={app.checkRepoRunning} onclick={() => void app.checkRepository()}>
-                {app.checkRepoRunning ? 'Checking repository…' : 'Check repository'}
-              </button>
-
-              {#if app.checkRepoError}
-                <div class="banner error"><span>{app.checkRepoError}</span></div>
-              {/if}
-
-              {#if app.checkRepoRunning || app.checkRepoLog.stdout || app.checkRepoLog.stderr || app.checkRepoOutput}
-                <div class="dryrun-live">
-                  <div class="dryrun-status">
-                    <span class="status-dot {app.checkRepoRunning ? 'running' : 'done'}"></span>
-                    <span>{app.checkRepoStatus || (app.checkRepoRunning ? 'Checking repository…' : 'Finished')}</span>
-                    <span class="muted small">{app.checkRepoElapsed}s</span>
-                  </div>
-                  {#if app.checkRepoLog.stdout || app.checkRepoLog.stderr}
-                    <pre class="dryrun-output">{formatLog(app.checkRepoLog)}</pre>
-                  {:else if app.checkRepoOutput}
-                    <pre class="dryrun-output">{app.checkRepoOutput.stdout}{app.checkRepoOutput.stderr ? `\n--- stderr ---\n${app.checkRepoOutput.stderr}` : ''}</pre>
-                  {:else}
-                    <p class="muted small">Waiting for engine output…</p>
-                  {/if}
-                </div>
-              {:else}
-                <p class="muted small">
-                  Runs <code>apsis --dry-run sweep OWNER/REPO --limit N</code> with the token and LLM
-                  settings. It reviews open pull requests without writing comments, labels, or commits.
-                </p>
-              {/if}
-            </section>
-
+            
             {#if app.detail.body}
               <section class="block">
                 <h3>Description</h3>
                 <pre class="body">{app.detail.body}</pre>
               </section>
             {/if}
-
             {#if app.detail.labels.length > 0}
               <section class="block">
                 <h3>Labels</h3>
                 <div class="labels">
                   {#each app.detail.labels as label}
-                    <span class="label" style:background={'#' + label.color}>{label.name}</span>
+                    <span class="label" style:background="{'#' + label.color}">{label.name}</span>
                   {/each}
                 </div>
               </section>
@@ -467,8 +645,8 @@
       {/if}
     </main>
   {/if}
-
-  {#if app.settingsOpen}
+  
+  {if app.settingsOpen}
     <div class="modal-backdrop" role="presentation">
       <div class="modal" role="dialog" aria-modal="true" aria-label="Settings">
         <div class="modal-head">
@@ -478,12 +656,12 @@
           </div>
           <button class="icon-button" onclick={() => app.closeSettings()} aria-label="Close settings">×</button>
         </div>
-
+        
         <p class="muted small">
           GitHub tokens and AI settings apply to every dry run, repository check and connection
           test. Tokens stay in the OS keyring; non-secret values are stored locally in this app.
         </p>
-
+        
         <section class="block github-settings">
           <div class="block-head">
             <h3>GitHub access</h3>
@@ -498,7 +676,7 @@
               {/if}
             </span>
           </div>
-
+          
           {#if app.credentialStatus && app.credentialStatus.kind !== 'none'}
             <div class="credential-info">
               <p class="muted small">
@@ -527,7 +705,7 @@
               {/if}
             </div>
           {/if}
-
+          
           <label class="field wide">
             <span>Fine-grained personal access token</span>
             <input
@@ -551,7 +729,7 @@
             The token never reaches the webview.
           </p>
         </section>
-
+        
         <div class="modal-grid">
           <label class="field wide">
             <span>Server URL</span>
@@ -591,7 +769,7 @@
             />
           </label>
         </div>
-
+        
         <div class="settings-actions">
           <button class="small" onclick={() => void app.saveLlmSettings()}>Save settings</button>
           <button class="small" onclick={() => void app.saveLlmApiKey()}>Save API key</button>
@@ -604,15 +782,13 @@
           {#if app.llmSettingsSaved}<span class="muted small">Settings saved</span>{/if}
           {#if app.llmApiKeySaved && !app.llmApiKey}<span class="muted small">API key saved</span>{/if}
         </div>
-
+        
         {#if app.settingsError}
           <div class="banner error"><span>{app.settingsError}</span></div>
         {/if}
-
         {#if app.llmTestError}
           <div class="banner error"><span>{app.llmTestError}</span></div>
         {/if}
-
         {#if app.llmTestRunning || app.llmTestLog.stdout || app.llmTestLog.stderr || app.llmTestOutput}
           <div class="dryrun-live">
             <div class="dryrun-status">
@@ -632,8 +808,7 @@
       </div>
     </div>
   {/if}
-
-
+  
   {#if app.demo}
     <footer class="demo-bar">
       Demo mode: the app is running outside Tauri, so this data is synthetic and no token was used.
@@ -647,7 +822,7 @@
     display: flex;
     flex-direction: column;
   }
-
+  
   .topbar {
     height: 58px;
     flex: 0 0 58px;
@@ -659,37 +834,37 @@
     background: rgba(11, 15, 26, 0.92);
     backdrop-filter: blur(12px);
   }
-
+  
   .brand {
     display: flex;
     align-items: center;
     gap: 11px;
   }
-
+  
   .brand img.logo {
     height: 34px;
     width: auto;
     display: block;
   }
-
+  
   .brand div {
     display: flex;
     flex-direction: column;
     line-height: 1.15;
   }
-
+  
   .brand span {
     font-size: 11px;
     color: var(--muted);
   }
-
+  
   .account {
     display: flex;
     align-items: center;
     gap: 9px;
     font-size: 13px;
   }
-
+  
   .avatar {
     width: 26px;
     height: 26px;
@@ -703,38 +878,38 @@
     font-weight: 700;
     object-fit: cover;
   }
-
+  
   .login {
     max-width: none;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-
+  
   .center {
     flex: 1;
     display: grid;
     place-items: center;
     padding: 32px 20px;
   }
-
+  
   .workspace {
     flex: 1;
     display: grid;
     grid-template-columns: 282px minmax(0, 1fr);
     min-height: 0;
   }
-
+  
   .workspace.with-detail {
     grid-template-columns: 282px minmax(0, 1fr) 390px;
   }
-
+  
   .repos,
   .prs,
   .detail {
     min-height: 0;
     background: var(--bg);
   }
-
+  
   .repos {
     border-right: 1px solid var(--border);
     display: flex;
@@ -742,27 +917,27 @@
     padding: 14px 12px;
     gap: 10px;
   }
-
+  
   .prs {
     display: flex;
     flex-direction: column;
     min-width: 0;
     border-right: 1px solid var(--border);
   }
-
+  
   .detail {
     border-left: 1px solid var(--border);
     padding: 16px;
     overflow-y: auto;
   }
-
+  
   .panel-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
   }
-
+  
   .panel-head h2 {
     font-size: 13px;
     text-transform: uppercase;
@@ -770,25 +945,25 @@
     color: var(--muted);
     font-weight: 600;
   }
-
+  
   .panel-head.row {
     align-items: flex-start;
     padding: 16px 16px 10px;
     display: grid;
   }
-
+  
   .panel-head.row div {
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-
+  
   .head-actions {
     display: flex;
     align-items: center;
     gap: 8px;
   }
-
+  
   .count {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -797,7 +972,7 @@
     font-size: 11px;
     color: var(--muted);
   }
-
+  
   .search {
     width: 100%;
     background: var(--panel);
@@ -808,11 +983,11 @@
     font-size: 13px;
     outline: none;
   }
-
+  
   .search:focus {
     border-color: var(--accent);
   }
-
+  
   .repo-list {
     overflow-y: auto;
     display: flex;
@@ -820,7 +995,7 @@
     gap: 4px;
     padding-right: 2px;
   }
-
+  
   .repo {
     all: unset;
     border: 1px solid transparent;
@@ -832,16 +1007,16 @@
     cursor: pointer;
     text-align: left;
   }
-
+  
   .repo:hover {
     background: var(--panel);
   }
-
+  
   .repo.active {
     background: var(--accent-soft);
     border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   }
-
+  
   .repo-name {
     font-size: 13px;
     font-weight: 600;
@@ -849,13 +1024,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
+  
   .repo-sub,
   .pr-meta {
     font-size: 11px;
     color: var(--muted);
   }
-
+  
   .repo-desc {
     font-size: 11px;
     color: var(--muted);
@@ -863,7 +1038,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
+  
   .pr-list {
     flex: 1;
     overflow-y: auto;
@@ -872,7 +1047,7 @@
     flex-direction: column;
     gap: 2px;
   }
-
+  
   .pr {
     all: unset;
     display: grid;
@@ -884,28 +1059,28 @@
     cursor: pointer;
     border: 1px solid transparent;
   }
-
+  
   .pr:hover {
     background: var(--panel);
   }
-
+  
   .pr.active {
     background: var(--accent-soft);
     border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   }
-
+  
   .pr.skeleton {
     background: transparent;
     cursor: default;
   }
-
+  
   .pr-body {
     display: flex;
     flex-direction: column;
     gap: 5px;
     min-width: 0;
   }
-
+  
   .pr-title {
     font-size: 13px;
     font-weight: 600;
@@ -913,7 +1088,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
+  
   .pr-side {
     display: flex;
     flex-direction: column;
@@ -921,35 +1096,35 @@
     gap: 6px;
     padding-top: 2px;
   }
-
+  
   .check-text {
     font-size: 11px;
     text-transform: capitalize;
     min-width: 58px;
     text-align: right;
   }
-
+  
   .check-text.success { color: var(--ok); }
   .check-text.failure { color: var(--bad); }
   .check-text.pending { color: var(--warn); }
   .check-text.neutral, .check-text.skipped { color: var(--muted); }
-
+  
   .merge {
     font-size: 11px;
     color: var(--muted);
   }
-
+  
   .merge.bad {
     color: var(--bad);
   }
-
+  
   .labels {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
     justify-content: flex-end;
   }
-
+  
   .label {
     font-size: 10px;
     font-weight: 600;
@@ -962,7 +1137,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
+  
   .dot {
     width: 9px;
     height: 9px;
@@ -972,19 +1147,19 @@
     flex: 0 0 auto;
     margin-top: 4px;
   }
-
+  
   .dot.success { background: var(--ok); }
   .dot.failure { background: var(--bad); }
   .dot.pending { background: var(--warn); }
   .dot.neutral, .dot.skipped { background: var(--muted); }
   .dot.expected, .dot.unknown { background: var(--muted); opacity: 0.65; }
-
+  
   .dot.big {
     width: 12px;
     height: 12px;
     margin-top: 3px;
   }
-
+  
   .detail-head {
     display: flex;
     justify-content: space-between;
@@ -992,13 +1167,13 @@
     align-items: flex-start;
     margin-bottom: 8px;
   }
-
+  
   .detail-head h2 {
     font-size: 16px;
     line-height: 1.25;
     margin: 4px 0 0;
   }
-
+  
   .detail-meta {
     display: flex;
     flex-wrap: wrap;
@@ -1008,23 +1183,23 @@
     padding-bottom: 14px;
     border-bottom: 1px solid var(--border);
   }
-
+  
   .block {
     padding: 14px 0;
     border-bottom: 1px solid var(--border);
   }
-
+  
   .block:last-child {
     border-bottom: 0;
   }
-
+  
   .block-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 10px;
   }
-
+  
   h3 {
     font-size: 12px;
     text-transform: uppercase;
@@ -1033,7 +1208,7 @@
     font-weight: 600;
     margin: 0 0 10px;
   }
-
+  
   .check-summary {
     display: flex;
     gap: 10px;
@@ -1044,17 +1219,17 @@
     border-radius: 9px;
     margin-bottom: 8px;
   }
-
+  
   .check-summary strong {
     text-transform: capitalize;
   }
-
+  
   .runs {
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-
+  
   .run {
     display: grid;
     grid-template-columns: 9px minmax(0, 1fr) auto auto;
@@ -1064,23 +1239,23 @@
     border-radius: 7px;
     font-size: 12px;
   }
-
+  
   .run:hover {
     background: var(--panel);
   }
-
+  
   .run-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
+  
   .run-kind {
     font-size: 10px;
     color: var(--muted);
     text-transform: capitalize;
   }
-
+  
   .body {
     margin: 0;
     background: var(--panel);
@@ -1094,7 +1269,7 @@
     max-height: 360px;
     overflow: auto;
   }
-
+  
   .banner {
     display: flex;
     align-items: center;
@@ -1106,67 +1281,67 @@
     font-size: 12px;
     border: 1px solid;
   }
-
+  
   .banner.error {
     background: var(--bad-soft);
     border-color: color-mix(in srgb, var(--bad) 40%, transparent);
     color: var(--bad);
   }
-
+  
   .banner.warning {
     background: color-mix(in srgb, var(--warn) 12%, transparent);
     border-color: color-mix(in srgb, var(--warn) 40%, transparent);
     color: var(--warn);
   }
-
+  
   .github-settings {
     margin-top: 10px;
     border-top: 1px solid var(--border);
   }
-
+  
   .github-settings .field {
     margin: 8px 0 0;
   }
-
+  
   .empty {
     margin: 40px auto;
     color: var(--muted);
     font-size: 13px;
     text-align: center;
   }
-
+  
   .center .card {
     width: min(520px, 100%);
   }
-
+  
   .login {
     padding: 28px;
   }
-
+  
   .login h1 {
     font-size: 22px;
     margin: 0 0 8px;
   }
-
+  
   .login > p {
     font-size: 13px;
     color: var(--muted);
     margin: 0 0 18px;
     line-height: 1.5;
   }
-
+  
   .field {
     display: flex;
     flex-direction: column;
     gap: 6px;
     margin-bottom: 12px;
   }
-
+  
   .field span {
     font-size: 12px;
     color: var(--muted);
   }
-
+  
   .field input {
     background: var(--panel);
     border: 1px solid var(--border);
@@ -1177,11 +1352,11 @@
     font-family: ui-monospace, SFMono-Regular, monospace;
     outline: none;
   }
-
+  
   .field input:focus {
     border-color: var(--accent);
   }
-
+  
   .primary {
     width: 100%;
     background: var(--accent);
@@ -1193,12 +1368,12 @@
     font-weight: 700;
     cursor: pointer;
   }
-
+  
   .primary:disabled {
     opacity: 0.5;
     cursor: default;
   }
-
+  
   .fine {
     margin: 18px 0 0;
     padding-left: 18px;
@@ -1206,19 +1381,19 @@
     font-size: 11px;
     line-height: 1.55;
   }
-
+  
   .fine li {
     margin: 4px 0;
   }
-
+  
   .small {
     font-size: 11px;
   }
-
+  
   .muted {
     color: var(--muted);
   }
-
+  
   code {
     font-family: ui-monospace, SFMono-Regular, monospace;
     background: var(--panel);
@@ -1226,7 +1401,7 @@
     border-radius: 4px;
     padding: 1px 4px;
   }
-
+  
   .ghost {
     background: transparent;
     border: 1px solid var(--border);
@@ -1236,33 +1411,32 @@
     font-size: 12px;
     cursor: pointer;
   }
-
+  
   .ghost:hover {
     border-color: var(--accent);
   }
-
+  
   .ghost:focus-visible,
   .repo:focus-visible,
   .pr:focus-visible,
   .search:focus-visible,
   .field input:focus-visible,
   .field select:focus-visible,
-  .icon-button:focus-visible,
-  .settings-backdrop:focus-visible {
+  .icon-button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
-
+  
   .ghost.small {
     padding: 4px 8px;
     font-size: 11px;
   }
-
+  
   .ghost:disabled {
     opacity: 0.5;
     cursor: default;
   }
-
+  
   .badge {
     font-size: 10px;
     background: var(--panel);
@@ -1273,87 +1447,87 @@
     margin-left: 6px;
     text-transform: capitalize;
   }
-
+  
   .badge.draft {
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
-
+  
   .badge.ok {
     color: var(--ok);
     border-color: color-mix(in srgb, var(--ok) 40%, transparent);
   }
-
+  
   .badge.warn {
     color: var(--warn);
     border-color: color-mix(in srgb, var(--warn) 40%, transparent);
   }
-
+  
   .badge.demo {
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--warn);
   }
-
+  
   .skeleton {
     background: linear-gradient(90deg, var(--panel) 25%, #161d31 50%, var(--panel) 75%);
     background-size: 200% 100%;
     animation: shimmer 1.2s infinite;
   }
-
+  
   @keyframes shimmer {
     from { background-position: 200% 0; }
     to { background-position: -200% 0; }
   }
-
+  
   .line {
     height: 10px;
     border-radius: 4px;
     background: var(--panel);
   }
-
+  
   .line.w40 { width: 40%; }
   .line.w50 { width: 50%; }
   .line.w70 { width: 70%; }
   .line.w80 { width: 80%; }
-  .line.w90 { width: 90%; }
-
+  .line.w90 { width: 80%; }
+  
   .pr.skeleton {
     border: 0;
   }
-
+  
   .skeleton-dot {
     background: var(--panel);
     animation: none;
   }
-
+  
   .detail-skeleton {
     padding: 16px 4px;
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
-
+  
   .dryrun-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
     margin-bottom: 10px;
   }
-
+  
   .dryrun-grid .field {
     margin: 0;
   }
-
+  
   .dryrun-grid .field.wide {
     grid-column: 1 / -1;
   }
-
+  
   .dryrun-grid .field input {
     padding: 8px 10px;
     font-size: 12px;
   }
-
+  
   .settings-actions {
     display: flex;
     flex-wrap: wrap;
@@ -1361,24 +1535,24 @@
     align-items: center;
     margin: 0 0 8px;
   }
-
+  
   .settings-actions .small {
     padding: 6px 10px;
     font-size: 11px;
   }
-
+  
   .primary.small {
     width: auto;
     padding: 8px 12px;
     font-size: 12px;
   }
-
+  
   .dryrun-meta {
     margin: 10px 0 6px;
     font-size: 11px;
     color: var(--muted);
   }
-
+  
   .dryrun-output {
     margin: 0;
     max-height: 320px;
@@ -1392,11 +1566,11 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
-
+  
   .dryrun-live {
     margin-top: 10px;
   }
-
+  
   .dryrun-status {
     display: flex;
     align-items: center;
@@ -1404,7 +1578,7 @@
     margin-bottom: 6px;
     font-size: 12px;
   }
-
+  
   .status-dot {
     width: 8px;
     height: 8px;
@@ -1412,30 +1586,25 @@
     background: var(--muted);
     flex: 0 0 auto;
   }
-
+  
   .status-dot.running {
     background: var(--accent);
     animation: status-pulse 1s ease-in-out infinite;
   }
-
+  
   .status-dot.done {
     background: #2ecc71;
   }
-
+  
   @keyframes status-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.35;
-    }
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
   }
-
+  
   .dryrun-running {
     height: 64px;
   }
-
+  
   .demo-bar {
     border-top: 1px solid var(--border);
     padding: 8px 16px;
@@ -1443,7 +1612,7 @@
     color: var(--warn);
     background: var(--bg);
   }
-
+  
   .topbar {
     height: 52px;
     flex-basis: 52px;
@@ -1452,100 +1621,96 @@
       linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent),
       rgba(10, 15, 27, 0.96);
   }
-
+  
   .brand img.logo {
     height: 30px;
   }
-
+  
   .brand div span {
     font-size: 10px;
     letter-spacing: 0.04em;
   }
-
+  
   .workspace {
     grid-template-columns: 238px minmax(0, 1fr) 360px;
   }
-
+  
   .workspace.with-detail {
     grid-template-columns: 238px minmax(0, 1fr) 360px;
   }
-
+  
   .repos,
   .prs,
   .detail {
     padding-top: 0;
   }
-
+  
   .repos {
     padding: 12px 10px;
   }
-
+  
   .prs {
     padding-top: 0;
   }
-
+  
   .detail {
     padding: 12px;
   }
-
+  
   .panel-head.row {
     padding: 12px 12px 8px;
   }
-
+  
   .pr-list {
     padding: 0 8px 14px;
   }
-
+  
   .pr {
     padding: 9px 9px;
     gap: 8px;
   }
-
+  
   .pr-title {
     font-size: 12.5px;
   }
-
+  
   .repo {
     padding: 8px 9px;
   }
-
+  
   .repo-name {
     font-size: 12.5px;
   }
-
-  .block {
-    padding: 11px 0;
-  }
-
+  
   .block-head h3,
   h3 {
     margin-bottom: 8px;
     font-size: 11px;
   }
-
+  
   .detail-head h2 {
     font-size: 15px;
   }
-
+  
   .detail-meta {
     padding-bottom: 10px;
     font-size: 10.5px;
   }
-
+  
   .check-summary {
     padding: 8px 10px;
   }
-
+  
   .run {
     padding: 6px 7px;
     font-size: 11.5px;
   }
-
+  
   .body {
     padding: 10px;
     font-size: 11.5px;
   }
-
+  
   .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -1556,7 +1721,7 @@
     background: rgba(3, 7, 15, 0.72);
     backdrop-filter: blur(4px);
   }
-
+  
   .modal {
     width: min(760px, 100%);
     max-height: 88vh;
@@ -1567,7 +1732,7 @@
     background: var(--panel);
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
   }
-
+  
   .modal-head {
     display: flex;
     align-items: flex-start;
@@ -1575,7 +1740,7 @@
     gap: 16px;
     margin-bottom: 8px;
   }
-
+  
   .modal-eyebrow {
     margin: 0 0 2px;
     color: var(--accent);
@@ -1584,12 +1749,12 @@
     letter-spacing: 0.1em;
     text-transform: uppercase;
   }
-
+  
   .modal-head h2 {
     margin: 0;
     font-size: 20px;
   }
-
+  
   .icon-button {
     width: 32px;
     height: 32px;
@@ -1601,46 +1766,45 @@
     line-height: 1;
     cursor: pointer;
   }
-
+  
   .icon-button:hover {
     border-color: var(--accent);
   }
-
+  
   .modal-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
     margin: 14px 0 4px;
   }
-
+  
   .modal-grid .field {
     margin: 0;
   }
-
+  
   .modal-grid .field.wide {
     grid-column: 1 / -1;
   }
-
+  
   .modal-grid .field input,
   .modal-grid .field select {
     padding: 9px 10px;
     font-size: 12px;
   }
-
+  
   .modal .settings-actions {
     margin-top: 12px;
   }
-
+  
   @media (max-width: 1100px) {
     .workspace.with-detail {
       grid-template-columns: 240px minmax(0, 1fr);
     }
-
     .detail {
       display: none;
     }
   }
-
+  
   @media (max-width: 960px) {
     .workspace {
       grid-template-columns: 240px minmax(0, 1fr);
@@ -1655,26 +1819,29 @@
       display: none;
     }
   }
-
+  
   @media (max-width: 800px) {
     .workspace {
       grid-template-columns: 1fr;
     }
-
+    .workspace.with-detail {
+      grid-template-columns: 1fr;
+    }
+    .detail {
+      display: none;
+    }
     .repos {
       display: none;
     }
-
     .prs {
       border-right: none;
     }
   }
-
+  
   @media (max-width: 760px) {
     .workspace {
       grid-template-columns: 1fr;
     }
-
     .repos {
       display: none;
     }
