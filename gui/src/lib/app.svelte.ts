@@ -226,6 +226,26 @@ export class AppState {
   checkRepoStatus = $state('Idle');
   checkRepoElapsed = $state(0);
   repoLimit = $state('20');
+    // Audit history — every review action is recorded immutably
+    reviewHistory = $state<ReviewActionDto[]>([]);
+    historyIndex = $state(0);
+
+    // Inline type definitions for audit types
+    type ReviewActionDto = {
+      id: string;
+      timestamp: number;
+      action: 'review' | 'approve' | 'comment' | 'request-change' | 'status-update';
+      prNumber: number;
+      repo: string;
+      user: string;
+      details: string;
+    };
+
+    type ReviewFilter = 'all' | 'mine' | 'by-repo' | 'by-action';
+    reviewFilter = $state<'all' | 'mine' | 'by-repo' | 'by-action'>('all');
+    reviewSearch = $state('');
+    historyLoading = $state(false);
+    historyError = $state<string | null>(null);
   busy = $state(false);
     error = $state<string | null>(null);
     demo = $state(false);
