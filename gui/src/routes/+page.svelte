@@ -488,9 +488,46 @@
           <div class="block-head">
             <h3>GitHub access</h3>
             <span class="muted small">
-              {app.githubSaved ? 'Saved in Windows Credential Manager' : 'No token saved'}
+              {#if app.credentialStatus}
+                {app.credentialStatus.kind === 'pat' ? 'Personal access token' : app.credentialStatus.kind === 'github_app' ? `GitHub App (${app.credentialStatus.clientId})` : 'Not connected'}
+                {app.credentialStatus.valid ? '' : ' — reauthorize required'}
+              {:else if app.githubSaved}
+                Saved in Windows Credential Manager
+              {:else}
+                No token saved
+              {/if}
             </span>
           </div>
+
+          {#if app.credentialStatus && app.credentialStatus.kind !== 'none'}
+            <div class="credential-info">
+              <p class="muted small">
+                <strong>Method:</strong> {app.credentialStatus.kind === 'pat' ? 'Personal access token' : 'GitHub App device flow'}
+              </p>
+              {#if app.credentialStatus.kind === 'github_app'}
+                <p class="muted small">
+                  <strong>Client ID:</strong> {app.credentialStatus.clientId}
+                </p>
+              {/if}
+              {#if app.credentialStatus.expiresAt}
+                <p class="muted small">
+                  <strong>Token expires:</strong> {new Date(app.credentialStatus.expiresAt * 1000).toLocaleString()}
+                </p>
+              {/if}
+              <p class="muted small">
+                <strong>Scopes:</strong> {app.credentialStatus.scopes.length > 0 ? app.credentialStatus.scopes.join(', ') : '(App permissions, not OAuth scopes)'}
+              </p>
+              <p class="muted small">
+                <strong>Repositories:</strong> {app.credentialStatus.repositories.length > 0 ? app.credentialStatus.repositories.slice(0, 5).join(', ') + (app.credentialStatus.repositories.length > 5 ? ` …and ${app.credentialStatus.repositories.length - 5} more` : '') : 'None'}
+              </p>
+              {#if !app.credentialStatus.valid}
+                <div class="banner warning">
+                  <span>{app.credentialStatus.error || 'Credential rejected by GitHub. Reauthorize to continue.'}</span>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
           <label class="field wide">
             <span>Fine-grained personal access token</span>
             <input

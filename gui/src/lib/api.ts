@@ -26,6 +26,16 @@ export interface DeviceAuthPollDto {
   account: AccountDto | null;
 }
 
+export interface CredentialStatusDto {
+  kind: string;
+  clientId?: string;
+  expiresAt?: number;
+  scopes: string[];
+  repositories: string[];
+  valid: boolean;
+  error?: string;
+}
+
 export interface AccountDto {
   login: string;
   avatarUrl?: string;
@@ -167,9 +177,11 @@ export function isTauri(): boolean {
 export const api = {
   hasToken: () => invoke<boolean>('has_token'),
   whoami: () => invoke<AccountDto>('whoami'),
+  credentialStatus: () => invoke<CredentialStatusDto>('credential_status'),
   saveToken: (token: string) => invoke<AccountDto>('save_token', { token }),
   startGithubAppLogin: (clientId: string) => invoke<DeviceAuthStartDto>('start_github_app_login', { clientId }),
   pollGithubAppLogin: () => invoke<DeviceAuthPollDto>('poll_github_app_login'),
+  cancelGithubAppLogin: () => invoke<void>('cancel_github_app_login'),
   clearToken: () => invoke<void>('clear_token'),
   cancelEngine: (runId: string) => invoke<void>('cancel_engine_run_command', { runId }),
   saveLlmApiKey: (key: string) => invoke<void>('save_llm_api_key', { key }),
