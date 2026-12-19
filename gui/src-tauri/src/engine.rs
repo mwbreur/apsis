@@ -1211,17 +1211,20 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn run_engine_passes_llm_settings_unix() {
-        let out = run_engine(
+        let script =
+            std::env::temp_dir().join(format!("apsis-llm-settings-{}.sh", std::process::id()));
+        std::fs::write(
+            &script,
+            "printf '%s:%s:%s' \"$APSIS_LLM_BASE_URL\" \"$APSIS_LLM_REVIEW_MODEL\" \"$APSIS_LLM_TEMPERATURE\"\n",
+        )
+        .unwrap();
+        let result = run_engine(
             DryRunArgs {
                 repo: "o/r".into(),
                 number: 2,
                 workspace: None,
-                engine: "sh".into(),
-                engine_args: vec![
-                    "-c".into(),
-                    "printf '%s:%s:%s' \"$APSIS_LLM_BASE_URL\" \"$APSIS_LLM_REVIEW_MODEL\" \"$APSIS_LLM_TEMPERATURE\""
-                        .into(),
-                ],
+                engine: script.to_string_lossy().into(),
+                engine_args: vec![],
                 llm: LlmSettings {
                     base_url: "http://localhost:8000/v1".into(),
                     provider: "hermes".into(),
@@ -1232,12 +1235,15 @@ mod tests {
             },
             "test-token",
         )
-        .await
-        .unwrap();
+        .await;
+        let _ = std::fs::remove_file(&script);
+        let out = result.unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert_eq!(
             out.stdout.trim(),
-            "http://localhost:8000/v1:test-review-model:0.2"
+            "http://localhost:8000/v1:test-review-model:0.2",
+            "stdout was {:?}",
+            out.stdout
         );
     }
 
@@ -1297,8 +1303,18 @@ mod tests {
         assert!(out.stdout_truncated);
         assert!(out.stderr_truncated);
         assert!(out.stdout.starts_with("out-0"), "stdout head missing");
-        assert!(out.stdout.contains("out-2999"), "stdout tail missing");
-        assert!(out.stderr.contains("err-2999"), "stderr tail missing");
+        assert!(
+            out.stdout.contains("out-2999"),
+            "stdout tail missing: len={} tail={:?}",
+            out.stdout.len(),
+            &out.stdout[out.stdout.len().saturating_sub(500)..]
+        );
+        assert!(
+            out.stderr.contains("err-2999"),
+            "stderr tail missing: len={} tail={:?}",
+            out.stderr.len(),
+            &out.stderr[out.stderr.len().saturating_sub(500)..]
+        );
         assert!(
             out.stdout.len() < 8_192,
             "stdout buffer too large: {}",
@@ -1437,4 +1453,20 @@ mod tests {
         }
         let _ = std::fs::remove_file(&marker);
     }
+}
+
+#[test]
+fn capture_buffer_many_small_chunks_keeps_tail() {
+    let buffer = CaptureBuffer::new(4_096);
+    for index in 0..3_000 {
+        buffer.push(format!("out-{index}\n").as_bytes());
+    }
+    let (text, truncated) = buffer.render();
+    assert!(truncated);
+    assert!(
+        text.contains("out-2999"),
+        "tail missing: {}",
+        &text[text.len().saturating_sub(200)..]
+    );
+    assert!(text.len() < 8_192);
 }
