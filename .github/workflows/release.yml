@@ -52,21 +52,18 @@ jobs:
         working-directory: gui
         shell: bash
         run: |
-          BUNDLE_DIR="src-tauri/target/release/bundle"
+          BUNDLE_DIR="src-tauri/target/release/bundle/appimage"
           if [ ! -d "$BUNDLE_DIR" ]; then
-            echo "::error::No bundle directory found at $BUNDLE_DIR"
-            find gui/src-tauri/target/release -maxdepth 5 -type d 2>/dev/null || true
+            echo "::error::No bundle directory at $BUNDLE_DIR"
             exit 1
           fi
-          APPIMAGE_DIR=$(find "$BUNDLE_DIR" -maxdepth 2 -name "appimage" -type d 2>/dev/null | head -1)
-          if [ -z "$APPIMAGE_DIR" ] || [ ! -d "$APPIMAGE_DIR" ]; then
-            echo "::error::No appimage directory found in $BUNDLE_DIR"
-            find "$BUNDLE_DIR" -maxdepth 4 -type f 2>/dev/null || true
+          APPIMAGE=$(ls -1t "$BUNDLE_DIR"/*.AppImage 2>/dev/null | head -1 || ls -1t "$BUNDLE_DIR"/*.appimage 2>/dev/null | head -1)
+          if [ -z "$APPIMAGE" ]; then
+            echo "::error::No .appimage file found in $BUNDLE_DIR"
+            ls -la "$BUNDLE_DIR"/ || true
             exit 1
           fi
-          pushd "$APPIMAGE_DIR"
-          sha256sum * > SHA256SUMS.txt
-          popd
+          sha256sum "$APPIMAGE" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: apsis-linux-appimage
