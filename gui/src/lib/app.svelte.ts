@@ -15,6 +15,7 @@ import {
 } from './api';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { loadLlmSettings, saveLlmSettings as persistLlmSettings } from './api';
+import { LatestRequest } from './selection';
 
 function fakeDetail(pr: PrDto, runs: CheckRunDto[]): PrDetailDto {
   const failed = runs.filter((r) => r.state === 'failure').length;
@@ -176,7 +177,7 @@ function isAuthFailure(message: string): boolean {
   );
 }
 
-class AppState {
+export class AppState {
   account = $state<AccountDto | null>(null);
   githubAppLogin = $state<{ userCode: string; verificationUri: string; expiresIn: number; interval: number } | null>(null);
   repos = $state<RepoDto[]>([]);
@@ -224,8 +225,10 @@ class AppState {
   checkRepoElapsed = $state(0);
   repoLimit = $state('20');
   busy = $state(false);
-  error = $state<string | null>(null);
-  demo = $state(false);
+    error = $state<string | null>(null);
+    demo = $state(false);
+    private repoRequests = new LatestRequest<PrDto[]>();
+    private detailRequests = new LatestRequest<PrDetailDto>();
 
   get filteredRepos(): RepoDto[] {
     const q = this.repoQuery.trim().toLowerCase();
@@ -237,7 +240,15 @@ class AppState {
     );
   }
 
-  async init(): Promise<void> {
+  private invalidateSelectionRequests(): void {
+      this.repoRequests.invalidate();
+      this.detailRequests.invalidate();
+      this.prsLoading = false;
+      this.detailLoading = false;
+    }
+
+    async init(): Promise<void> {
+      this.invalidateSelectionRequests();
       this.error = null;
       this.authError = null;
       this.llmSettings = loadLlmSettings();
@@ -411,52 +422,69 @@ class AppState {
       }
     }
     async selectRepo(repo: string): Promise<void> {
-      this.selectedRepo = repo;
-    this.prs = [];
-    this.selectedNumber = null;
-    this.detail = null;
-    this.prsLoading = true;
-    this.prsError = null;
+        this.repoRequests.invalidate();
+        this.detailRequests.invalidate();
+        this.selectedRepo = repo;
+        this.prs = [];
+        this.selectedNumber = null;
+        this.detail = null;
+        this.detailLoading = false;
+        this.detailError = null;
+        this.prsLoading = true;
+        this.prsError = null;
 
-    if (this.demo) {
-      this.prs = demoPrs(repo);
-      this.prsLoading = false;
-      return;
-    }
+        if (this.demo) {
+          this.prs = demoPrs(repo);
+          this.prsLoading = false;
+          return;
+        }
 
-    try {
-      const [owner, name] = repo.split('/');
-      this.prs = await api.prs(owner, name);
-    } catch (err) {
-      this.prsError = errorMessage(err);
-    } finally {
-      this.prsLoading = false;
-    }
-  }
+        const [owner, name] = repo.split('/');
+        void this.repoRequests.run(
+          () => api.prs(owner, name),
+          (prs) => {
+            if (this.selectedRepo === repo) this.prs = prs;
+          },
+          (err) => {
+            if (this.selectedRepo === repo) this.prsError = errorMessage(err);
+          },
+          () => {
+            if (this.selectedRepo === repo) this.prsLoading = false;
+          }
+        );
+      }
 
-  async selectPr(pr: PrDto): Promise<void> {
-    this.selectedNumber = pr.number;
-    this.detail = null;
-    this.detailLoading = true;
-    this.detailError = null;
-    this.dryRunOutput = null;
-    this.dryRunError = null;
+      async selectPr(pr: PrDto): Promise<void> {
+        const repo = this.selectedRepo;
+        if (repo === null) return;
 
-    if (this.demo) {
-      this.detail = fakeDetail(pr, demoRunsFor(pr));
-      this.detailLoading = false;
-      return;
-    }
+        this.selectedNumber = pr.number;
+        this.detail = null;
+        this.detailLoading = true;
+        this.detailError = null;
+        this.dryRunOutput = null;
+        this.dryRunError = null;
 
-    try {
-      const [owner, name] = (this.selectedRepo ?? '').split('/');
-      this.detail = await api.pr(owner, name, pr.number);
-    } catch (err) {
-      this.detailError = errorMessage(err);
-    } finally {
-      this.detailLoading = false;
-    }
-  }
+        if (this.demo) {
+          this.detail = fakeDetail(pr, demoRunsFor(pr));
+          this.detailLoading = false;
+          return;
+        }
+
+        const [owner, name] = repo.split('/');
+        void this.detailRequests.run(
+          () => api.pr(owner, name, pr.number),
+          (detail) => {
+            if (this.selectedNumber === pr.number) this.detail = detail;
+          },
+          (err) => {
+            if (this.selectedNumber === pr.number) this.detailError = errorMessage(err);
+          },
+          () => {
+            if (this.selectedNumber === pr.number) this.detailLoading = false;
+          }
+        );
+      }
 
   async openSettings(): Promise<void> {
       this.settingsOpen = true;
@@ -505,11 +533,12 @@ class AppState {
     }
 
     async clearGitHubToken(): Promise<void> {
-      this.githubSaving = true;
-      this.settingsError = null;
-      try {
-        await api.clearToken();
-        this.account = null;
+          this.githubSaving = true;
+          this.settingsError = null;
+          try {
+            await api.clearToken();
+            this.invalidateSelectionRequests();
+            this.account = null;
         this.repos = [];
         this.selectedRepo = null;
         this.prs = [];
@@ -856,15 +885,16 @@ class AppState {
   }
 
   async logout(): Promise<void> {
-    this.error = null;
-    if (isTauri()) {
-      try {
-        await api.clearToken();
-      } catch (err) {
-        this.error = errorMessage(err);
+      this.error = null;
+      if (isTauri()) {
+        try {
+          await api.clearToken();
+        } catch (err) {
+          this.error = errorMessage(err);
+        }
       }
-    }
-    this.account = null;
+      this.invalidateSelectionRequests();
+      this.account = null;
     this.repos = [];
     this.prs = [];
     this.detail = null;
