@@ -569,6 +569,8 @@ class AppState {
     }
   }
 
+  dryRunRunId: string | null = null;
+
   private newRunId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
@@ -605,6 +607,10 @@ class AppState {
         } else if (event.payload.phase === 'finished') {
           const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
           ui.setStatus(`Finished · exit ${event.payload.exitCode ?? '—'} · ${seconds}s`);
+        } else if (event.payload.phase === 'warning') {
+          ui.setStatus(event.payload.message);
+        } else if (event.payload.phase === 'cancelled') {
+          ui.setStatus('Cancelled');
         } else if (event.payload.phase === 'error') {
           ui.setStatus(`Error: ${event.payload.message}`);
         } else {
@@ -687,10 +693,28 @@ class AppState {
       this.dryRunOutput = result;
       this.dryRunStatus = `Finished · exit ${result.exitCode ?? '—'} · ${this.dryRunElapsed}s`;
     } catch (err) {
-      this.dryRunError = errorMessage(err);
-      this.dryRunStatus = 'Stopped with an error';
+      const message = errorMessage(err);
+      if (message.toLowerCase().includes('cancelled')) {
+        this.dryRunError = null;
+        this.dryRunStatus = 'Cancelled';
+      } else {
+        this.dryRunError = message;
+        this.dryRunStatus = 'Stopped with an error';
+      }
     } finally {
+      this.dryRunRunId = null;
       this.dryRunRunning = false;
+    }
+  }
+
+  async cancelDryRun(): Promise<void> {
+    if (!this.dryRunRunning || !this.dryRunRunId) return;
+    try {
+      await api.cancelEngine(this.dryRunRunId);
+    } catch (err) {
+      // The run may already be finishing; the invoke promise still reports the
+      // terminal state and the runDryRun catch handles it.
+      console.warn('Could not cancel engine run:', err);
     }
   }
 

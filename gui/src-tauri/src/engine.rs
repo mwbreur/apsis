@@ -6,14 +6,17 @@
 //! environment, never through argv or the webview.
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Runtime};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncReadExt, BufReader};
+use tokio::sync::Mutex as TokioMutex;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +24,8 @@ pub struct RunOutputDto {
     pub exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -59,6 +64,276 @@ pub struct LlmSettings {
     pub review_model: String,
     pub small_model: String,
     pub temperature: String,
+}
+
+const DEFAULT_CAPTURE_LIMIT: usize = 200_000;
+const MIN_CAPTURE_LIMIT: usize = 1024;
+const MAX_CAPTURE_LIMIT: usize = 10_000_000;
+const READ_CHUNK_SIZE: usize = 8 * 1024;
+const MAX_LINE_BYTES: usize = 64 * 1024;
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const DEFAULT_RUN_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Clone, Copy)]
+pub struct EngineLimits {
+    pub stdout_limit: usize,
+    pub stderr_limit: usize,
+    pub timeout: Duration,
+}
+
+impl Default for EngineLimits {
+    fn default() -> Self {
+        Self {
+            stdout_limit: DEFAULT_CAPTURE_LIMIT,
+            stderr_limit: DEFAULT_CAPTURE_LIMIT,
+            timeout: DEFAULT_RUN_TIMEOUT,
+        }
+    }
+}
+
+impl EngineLimits {
+    fn from_env() -> Self {
+        fn limit(name: &str, default: usize) -> usize {
+            env::var(name)
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|value| (*value).clamp(MIN_CAPTURE_LIMIT, MAX_CAPTURE_LIMIT) == *value)
+                .unwrap_or(default)
+        }
+        fn timeout(name: &str, default: Duration) -> Duration {
+            env::var(name)
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|seconds| *seconds > 0)
+                .map(Duration::from_secs)
+                .unwrap_or(default)
+        }
+        Self {
+            stdout_limit: limit("APSIS_ENGINE_STDOUT_LIMIT", DEFAULT_CAPTURE_LIMIT),
+            stderr_limit: limit("APSIS_ENGINE_STDERR_LIMIT", DEFAULT_CAPTURE_LIMIT),
+            timeout: timeout("APSIS_ENGINE_TIMEOUT_SECS", DEFAULT_RUN_TIMEOUT),
+        }
+    }
+}
+
+/// Keeps a bounded head/tail excerpt instead of accumulating an unbounded
+/// stream. The buffer never exceeds its limit; bytes that do not fit are
+/// counted in the omitted total so the UI can explain the truncation.
+struct CaptureBuffer {
+    head: Mutex<Vec<u8>>,
+    tail: Mutex<Vec<u8>>,
+    limit: usize,
+    head_limit: usize,
+    tail_limit: usize,
+    total: AtomicUsize,
+    warned: AtomicBool,
+}
+
+impl CaptureBuffer {
+    fn new(limit: usize) -> Self {
+        let limit = limit.clamp(MIN_CAPTURE_LIMIT, MAX_CAPTURE_LIMIT);
+        let head_limit = (limit / 3).max(1);
+        let tail_limit = limit - head_limit;
+        Self {
+            head: Mutex::new(Vec::new()),
+            tail: Mutex::new(Vec::new()),
+            limit,
+            head_limit,
+            tail_limit,
+            total: AtomicUsize::new(0),
+            warned: AtomicBool::new(false),
+        }
+    }
+
+    fn push(&self, chunk: &[u8]) {
+        self.total.fetch_add(chunk.len(), Ordering::Relaxed);
+        let mut head = self.head.lock().unwrap_or_else(|error| error.into_inner());
+        let mut tail = self.tail.lock().unwrap_or_else(|error| error.into_inner());
+        let mut data = chunk;
+        if head.len() < self.head_limit {
+            let take = data.len().min(self.head_limit - head.len());
+            head.extend_from_slice(&data[..take]);
+            data = &data[take..];
+        }
+        if !data.is_empty() {
+            tail.extend_from_slice(data);
+            let excess = tail.len().saturating_sub(self.tail_limit);
+            if excess > 0 {
+                tail.drain(0..excess);
+            }
+        }
+    }
+
+    fn render(&self) -> (String, bool) {
+        let head = self.head.lock().unwrap_or_else(|error| error.into_inner());
+        let tail = self.tail.lock().unwrap_or_else(|error| error.into_inner());
+        let total = self.total.load(Ordering::Relaxed);
+        let stored = head.len() + tail.len();
+        let omitted = total.saturating_sub(stored);
+        let mut text = String::from_utf8_lossy(&head).into_owned();
+        if omitted > 0 {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str("…\n");
+            text.push_str(&String::from_utf8_lossy(&tail));
+            text.push_str(&format!(
+                "\n[output truncated: {omitted} bytes omitted of {total} bytes captured]"
+            ));
+        } else {
+            text.push_str(&String::from_utf8_lossy(&tail));
+        }
+        (redact_text(&text), omitted > 0)
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        if self.total.load(Ordering::Relaxed) <= self.limit {
+            return None;
+        }
+        if self.warned.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        let total = self.total.load(Ordering::Relaxed);
+        let stored = self.head.lock().unwrap_or_else(|e| e.into_inner()).len()
+            + self.tail.lock().unwrap_or_else(|e| e.into_inner()).len();
+        Some(format!(
+            "Engine output exceeded the {}-byte capture limit; {} bytes omitted. The final output shows the head and tail.",
+            self.limit,
+            total.saturating_sub(stored)
+        ))
+    }
+}
+
+fn token_end(line: &str, start: usize) -> usize {
+    let bytes = line.as_bytes();
+    let mut index = start;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte.is_ascii_whitespace() || byte == b'"' || byte == b'\'' {
+            break;
+        }
+        index += 1;
+    }
+    index
+}
+
+fn find_secret(line: &str) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    let mut consider = |start: usize, end: usize| {
+        if end > start {
+            best = match best {
+                Some((current_start, _)) if current_start <= start => best,
+                _ => Some((start, end - start)),
+            };
+        }
+    };
+
+    for prefix in [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "xoxr-",
+        "xoxa-",
+        "xoxap-",
+    ] {
+        if let Some(index) = line.find(prefix) {
+            let end = token_end(line, index + prefix.len());
+            consider(index, end);
+        }
+    }
+    if let Some(index) = line.find("sk-") {
+        let end = token_end(line, index + 3);
+        if end - index >= 20 {
+            consider(index, end);
+        }
+    }
+    if let Some(index) = line.find("AKIA") {
+        let end = token_end(line, index + 4);
+        if end - index >= 20 {
+            consider(index, end);
+        }
+    }
+    if let Some(index) = line.find("Bearer ") {
+        let start = index + "Bearer ".len();
+        let end = token_end(line, start);
+        consider(start, end);
+    }
+
+    let lower = line.to_ascii_lowercase();
+    for key in [
+        "github_token",
+        "token",
+        "api_key",
+        "apikey",
+        "secret",
+        "password",
+        "passwd",
+    ] {
+        let mut search = 0;
+        while let Some(relative) = lower[search..].find(key) {
+            let index = search + relative;
+            let before_ok = index == 0 || {
+                let previous = line.as_bytes()[index - 1];
+                !previous.is_ascii_alphanumeric() && previous != b'_'
+            };
+            let after_key = index + key.len();
+            let mut cursor = after_key;
+            while cursor < line.len() && line.as_bytes()[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if before_ok
+                && cursor < line.len()
+                && (line.as_bytes()[cursor] == b'=' || line.as_bytes()[cursor] == b':')
+            {
+                let mut value = cursor + 1;
+                while value < line.len() && line.as_bytes()[value].is_ascii_whitespace() {
+                    value += 1;
+                }
+                let end = token_end(line, value);
+                if end > value {
+                    consider(index, end);
+                }
+            }
+            search = after_key;
+        }
+    }
+    best
+}
+
+fn redact_line(line: &str) -> String {
+    let mut result = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some((start, length)) = find_secret(rest) {
+        result.push_str(&rest[..start]);
+        result.push_str("***");
+        rest = &rest[start + length..];
+    }
+    result.push_str(rest);
+    result
+}
+
+fn redact_text(input: &str) -> String {
+    let mut result = String::with_capacity(input.len());
+    for (index, line) in input.split_inclusive('\n').enumerate() {
+        if index > 0 {
+            result.push('\n');
+        }
+        let (body, ending) = match line.strip_suffix('\n') {
+            Some(stripped) => match stripped.strip_suffix('\r') {
+                Some(body) => (body, "\r\n"),
+                None => (stripped, "\n"),
+            },
+            None => (line, ""),
+        };
+        result.push_str(&redact_line(body));
+        result.push_str(ending);
+    }
+    result
 }
 
 fn non_empty(value: &str) -> Option<&str> {
@@ -340,139 +615,310 @@ async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, Strin
 }
 
 fn emit_status<R: Runtime>(
-    app: &AppHandle<R>,
+    app: Option<&AppHandle<R>>,
     run_id: &str,
     phase: &str,
     message: String,
     exit_code: Option<i32>,
 ) {
-    let _ = app.emit(
-        "apsis-engine-status",
-        EngineStatusEvent {
-            run_id: run_id.to_string(),
-            phase: phase.to_string(),
-            message,
-            exit_code,
-        },
-    );
+    if let Some(app) = app {
+        let _ = app.emit(
+            "apsis-engine-status",
+            EngineStatusEvent {
+                run_id: run_id.to_string(),
+                phase: phase.to_string(),
+                message,
+                exit_code,
+            },
+        );
+    }
 }
 
-async fn pump_stream<R, Reader>(
-    reader: Reader,
-    buffer: Arc<Mutex<Vec<u8>>>,
-    app: AppHandle<R>,
+fn emit_log<R: Runtime>(
+    app: Option<&AppHandle<R>>,
+    run_id: &str,
+    stream: &'static str,
+    text: String,
+) {
+    if let Some(app) = app {
+        let _ = app.emit(
+            "apsis-engine-log",
+            EngineLogEvent {
+                run_id: run_id.to_string(),
+                stream: stream.to_string(),
+                text,
+            },
+        );
+    }
+}
+
+fn truncate_chars(text: &str, max: usize) -> &str {
+    let mut end = max.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+async fn pump_stream<R: Runtime>(
+    reader: impl tokio::io::AsyncRead + Unpin,
+    buffer: Arc<CaptureBuffer>,
+    app: Option<AppHandle<R>>,
     run_id: String,
     stream: &'static str,
-) where
-    R: Runtime,
-    Reader: tokio::io::AsyncRead + Unpin,
-{
+) {
     let mut reader = BufReader::new(reader);
-    let mut chunk = Vec::new();
+    let mut chunk = vec![0u8; READ_CHUNK_SIZE];
+    let mut line = Vec::new();
     loop {
-        chunk.clear();
-        match reader.read_until(b'\n', &mut chunk).await {
+        let read = match reader.read(&mut chunk).await {
             Ok(0) => break,
-            Ok(_) => {
-                let text = String::from_utf8_lossy(&chunk);
+            Ok(read) => read,
+            Err(_) => break,
+        };
+        let mut start = 0;
+        for index in 0..read {
+            if chunk[index] == b'\n' {
+                line.extend_from_slice(&chunk[start..=index]);
+                let text = redact_text(&String::from_utf8_lossy(&line));
                 let trimmed = text.trim_end_matches(['\r', '\n']);
                 if !trimmed.is_empty() {
-                    let _ = app.emit(
-                        "apsis-engine-log",
-                        EngineLogEvent {
-                            run_id: run_id.clone(),
-                            stream: stream.to_string(),
-                            text: trimmed.to_string(),
-                        },
-                    );
+                    emit_log(app.as_ref(), &run_id, stream, trimmed.to_string());
                 }
-                buffer.lock().unwrap().extend_from_slice(&chunk);
+                buffer.push(text.as_bytes());
+                line.clear();
+                if let Some(message) = buffer.take_warning() {
+                    emit_status(app.as_ref(), &run_id, "warning", message, None);
+                }
+                start = index + 1;
             }
-            Err(_) => break,
+        }
+        line.extend_from_slice(&chunk[start..]);
+        if line.len() > MAX_LINE_BYTES {
+            let text = redact_text(&String::from_utf8_lossy(&line));
+            let trimmed = text.trim_end_matches(['\r', '\n']);
+            let safe = truncate_chars(trimmed, MAX_LINE_BYTES);
+            if !safe.is_empty() {
+                emit_log(
+                    app.as_ref(),
+                    &run_id,
+                    stream,
+                    format!("{safe}\n[line truncated]"),
+                );
+            }
+            buffer.push(format!("{safe}\n").as_bytes());
+            line.clear();
+            if let Some(message) = buffer.take_warning() {
+                emit_status(app.as_ref(), &run_id, "warning", message, None);
+            }
+        }
+    }
+    if !line.is_empty() {
+        let text = redact_text(&String::from_utf8_lossy(&line));
+        let trimmed = text.trim_end_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            emit_log(app.as_ref(), &run_id, stream, trimmed.to_string());
+        }
+        buffer.push(text.as_bytes());
+        if let Some(message) = buffer.take_warning() {
+            emit_status(app.as_ref(), &run_id, "warning", message, None);
         }
     }
 }
 
+struct EngineRun {
+    child: TokioMutex<Option<tokio::process::Child>>,
+    cancelled: AtomicBool,
+}
+
+static ENGINE_RUNS: OnceLock<Mutex<HashMap<String, Arc<EngineRun>>>> = OnceLock::new();
+
+fn engine_runs() -> &'static Mutex<HashMap<String, Arc<EngineRun>>> {
+    ENGINE_RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct RunGuard {
+    run_id: String,
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        engine_runs()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.run_id);
+    }
+}
+
+enum WaitOutcome {
+    Exited(std::process::ExitStatus),
+    Cancelled,
+    TimedOut,
+    Failed(String),
+}
+
+async fn wait_for_run(run: &Arc<EngineRun>, timeout: Duration) -> WaitOutcome {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if run.cancelled.load(Ordering::SeqCst) {
+            let child = run.child.lock().await.take();
+            if let Some(mut child) = child {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+            return WaitOutcome::Cancelled;
+        }
+
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let child = run.child.lock().await.take();
+            if let Some(mut child) = child {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+            return WaitOutcome::TimedOut;
+        }
+
+        let status = {
+            let mut slot = run.child.lock().await;
+            match slot.as_mut() {
+                Some(child) => match child.try_wait() {
+                    Ok(Some(status)) => Some(status),
+                    Ok(None) => None,
+                    Err(error) => {
+                        slot.take();
+                        return WaitOutcome::Failed(error.to_string());
+                    }
+                },
+                None => return WaitOutcome::Cancelled,
+            }
+        };
+        if let Some(status) = status {
+            return WaitOutcome::Exited(status);
+        }
+        tokio::time::sleep(remaining.min(POLL_INTERVAL)).await;
+    }
+}
+
+async fn join_pumps(
+    stdout: tokio::task::JoinHandle<()>,
+    stderr: tokio::task::JoinHandle<()>,
+) -> Result<(), String> {
+    let stdout_abort = stdout.abort_handle();
+    let stderr_abort = stderr.abort_handle();
+    let watchdog = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        stdout_abort.abort();
+        stderr_abort.abort();
+    });
+    let stdout = stdout
+        .await
+        .map_err(|error| format!("engine stdout reader failed: {error}"));
+    let stderr = stderr
+        .await
+        .map_err(|error| format!("engine stderr reader failed: {error}"));
+    watchdog.abort();
+    let _ = watchdog.await;
+    stdout.map(|_| ())?;
+    stderr.map(|_| ())?;
+    Ok(())
+}
+
 async fn run_engine_stream<R: Runtime>(
     mut command: tokio::process::Command,
-    app: &AppHandle<R>,
+    app: Option<AppHandle<R>>,
     run_id: &str,
+    limits: EngineLimits,
 ) -> Result<RunOutputDto, String> {
-    emit_status(app, run_id, "starting", "Starting engine…".into(), None);
+    emit_status(
+        app.as_ref(),
+        run_id,
+        "starting",
+        "Starting engine…".into(),
+        None,
+    );
 
-    let mut child = match command.spawn() {
+    let child = match command.spawn() {
         Ok(child) => child,
-        Err(err) => {
+        Err(error) => {
             emit_status(
-                app,
+                app.as_ref(),
                 run_id,
                 "error",
-                format!("Could not start engine: {err}"),
+                format!("Could not start engine: {error}"),
                 None,
             );
-            return Err(format!("could not start engine: {err}"));
+            return Err(format!("could not start engine: {error}"));
         }
     };
 
-    let Some(stdout) = child.stdout.take() else {
-        emit_status(
-            app,
-            run_id,
-            "error",
-            "Engine did not expose stdout.".into(),
-            None,
-        );
-        return Err("engine did not expose stdout".into());
-    };
-    let Some(stderr) = child.stderr.take() else {
-        emit_status(
-            app,
-            run_id,
-            "error",
-            "Engine did not expose stderr.".into(),
-            None,
-        );
-        return Err("engine did not expose stderr".into());
+    let run = Arc::new(EngineRun {
+        child: TokioMutex::new(Some(child)),
+        cancelled: AtomicBool::new(false),
+    });
+    engine_runs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(run_id.to_string(), run.clone());
+    let _guard = RunGuard {
+        run_id: run_id.to_string(),
     };
 
-    let stdout_buf = Arc::new(Mutex::new(Vec::new()));
-    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+    let stdout = {
+        let mut slot = run.child.lock().await;
+        let child = slot
+            .as_mut()
+            .ok_or_else(|| "engine run disappeared".to_string())?;
+        child
+            .stdout
+            .take()
+            .ok_or_else(|| "Engine did not expose stdout.".to_string())?
+    };
+    let stderr = {
+        let mut slot = run.child.lock().await;
+        let child = slot
+            .as_mut()
+            .ok_or_else(|| "engine run disappeared".to_string())?;
+        child
+            .stderr
+            .take()
+            .ok_or_else(|| "Engine did not expose stderr.".to_string())?
+    };
+
+    let stdout_buffer = Arc::new(CaptureBuffer::new(limits.stdout_limit));
+    let stderr_buffer = Arc::new(CaptureBuffer::new(limits.stderr_limit));
     let stdout_task = tokio::spawn(pump_stream(
         stdout,
-        stdout_buf.clone(),
+        stdout_buffer.clone(),
         app.clone(),
         run_id.to_string(),
         "stdout",
     ));
     let stderr_task = tokio::spawn(pump_stream(
         stderr,
-        stderr_buf.clone(),
+        stderr_buffer.clone(),
         app.clone(),
         run_id.to_string(),
         "stderr",
     ));
 
-    let status = match tokio::time::timeout(Duration::from_secs(600), child.wait()).await {
-        Ok(Ok(status)) => status,
-        Ok(Err(err)) => {
-            let _ = stdout_task.await;
-            let _ = stderr_task.await;
+    let status = match wait_for_run(&run, limits.timeout).await {
+        WaitOutcome::Exited(status) => status,
+        WaitOutcome::Cancelled => {
+            let _ = join_pumps(stdout_task, stderr_task).await;
             emit_status(
-                app,
+                app.as_ref(),
                 run_id,
-                "error",
-                format!("Could not wait for engine: {err}"),
+                "cancelled",
+                "Engine cancelled by user.".to_string(),
                 None,
             );
-            return Err(format!("could not wait for engine: {err}"));
+            return Err("Engine cancelled by user.".to_string());
         }
-        Err(_) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            let _ = stdout_task.await;
-            let _ = stderr_task.await;
+        WaitOutcome::TimedOut => {
+            let _ = join_pumps(stdout_task, stderr_task).await;
             emit_status(
-                app,
+                app.as_ref(),
                 run_id,
                 "error",
                 "The engine timed out after 10 minutes.".to_string(),
@@ -480,26 +926,69 @@ async fn run_engine_stream<R: Runtime>(
             );
             return Err("The engine timed out after 10 minutes.".to_string());
         }
+        WaitOutcome::Failed(error) => {
+            let _ = join_pumps(stdout_task, stderr_task).await;
+            emit_status(
+                app.as_ref(),
+                run_id,
+                "error",
+                format!("Could not wait for engine: {error}"),
+                None,
+            );
+            return Err(format!("could not wait for engine: {error}"));
+        }
     };
-    let _ = stdout_task.await;
-    let _ = stderr_task.await;
 
+    if let Err(error) = join_pumps(stdout_task, stderr_task).await {
+        emit_status(app.as_ref(), run_id, "error", error.clone(), None);
+        return Err(error);
+    }
+
+    let (stdout, stdout_truncated) = stdout_buffer.render();
+    let (stderr, stderr_truncated) = stderr_buffer.render();
     let code = status.code();
     emit_status(
-        app,
+        app.as_ref(),
         run_id,
         "finished",
         format!("Engine exited with code {code:?}"),
         code,
     );
-
-    let stdout = stdout_buf.lock().unwrap();
-    let stderr = stderr_buf.lock().unwrap();
     Ok(RunOutputDto {
         exit_code: code,
-        stdout: truncate(&stdout),
-        stderr: truncate(&stderr),
+        stdout,
+        stderr,
+        stdout_truncated,
+        stderr_truncated,
     })
+}
+
+async fn cancel_engine_run(run_id: &str) -> Result<(), String> {
+    let run = engine_runs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(run_id)
+        .cloned();
+    let Some(run) = run else {
+        return Err("engine run is not running".to_string());
+    };
+
+    run.cancelled.store(true, Ordering::SeqCst);
+    let child = run.child.lock().await.take();
+    if let Some(mut child) = child {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+    }
+    engine_runs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(run_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_engine_run_command(run_id: String) -> Result<(), String> {
+    cancel_engine_run(&run_id).await
 }
 
 async fn run_engine_command(
@@ -507,7 +996,7 @@ async fn run_engine_command(
     args: Vec<String>,
     llm: &LlmSettings,
     token: Option<&str>,
-    stream: Option<(&AppHandle, &str)>,
+    stream: Option<(&AppHandle<tauri::Wry>, &str)>,
 ) -> Result<RunOutputDto, String> {
     let engine = resolve_engine(engine)?;
 
@@ -521,35 +1010,20 @@ async fn run_engine_command(
         .stderr(std::process::Stdio::piped());
     apply_llm_env(&mut command, llm);
 
-    if let Some((app, run_id)) = stream {
-        return run_engine_stream(command, app, run_id).await;
+    let limits = EngineLimits::from_env();
+    match stream {
+        Some((app, run_id)) => run_engine_stream(command, Some(app.clone()), run_id, limits).await,
+        None => {
+            static NON_STREAM_RUNS: AtomicU64 = AtomicU64::new(0);
+            let run_id = format!(
+                "non-stream-{}-{}",
+                std::process::id(),
+                NON_STREAM_RUNS.fetch_add(1, Ordering::Relaxed)
+            );
+            run_engine_stream::<tauri::Wry>(command, None, &run_id, limits).await
+        }
     }
-
-    let output = tokio::time::timeout(Duration::from_secs(600), command.output())
-        .await
-        .map_err(|_| "The engine timed out after 10 minutes.".to_string())?
-        .map_err(|err| format!("could not start engine '{engine}': {err}"))?;
-
-    Ok(RunOutputDto {
-        exit_code: output.status.code(),
-        stdout: truncate(&output.stdout),
-        stderr: truncate(&output.stderr),
-    })
 }
-
-fn truncate(bytes: &[u8]) -> String {
-    const LIMIT: usize = 200_000;
-    let text = String::from_utf8_lossy(bytes);
-    if text.len() <= LIMIT {
-        return text.into_owned();
-    }
-    let mut end = LIMIT;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…\n[output truncated]", &text[..end])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,7 +1096,11 @@ mod tests {
                 number: 2,
                 workspace: None,
                 engine: "cmd".into(),
-                engine_args: vec!["/c".into(), "echo".into(), "%GITHUB_TOKEN%".into()],
+                engine_args: vec![
+                    "/c".into(),
+                    "echo".into(),
+                    "GITHUB_TOKEN=%GITHUB_TOKEN%".into(),
+                ],
                 llm: empty_llm(),
             },
             "test-token",
@@ -630,7 +1108,12 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(out.exit_code, Some(0));
-        assert!(out.stdout.contains("test-token"));
+        assert!(
+            !out.stdout.contains("test-token"),
+            "token leaked: {}",
+            out.stdout
+        );
+        assert!(out.stdout.contains("***"));
     }
 
     #[cfg(unix)]
@@ -642,7 +1125,10 @@ mod tests {
                 number: 2,
                 workspace: None,
                 engine: "sh".into(),
-                engine_args: vec!["-c".into(), "echo \"$GITHUB_TOKEN\"".into()],
+                engine_args: vec![
+                    "-c".into(),
+                    "printf 'GITHUB_TOKEN=%s\\n' \"$GITHUB_TOKEN\"".into(),
+                ],
                 llm: empty_llm(),
             },
             "test-token",
@@ -650,7 +1136,12 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(out.exit_code, Some(0));
-        assert!(out.stdout.contains("test-token"));
+        assert!(
+            !out.stdout.contains("test-token"),
+            "token leaked: {}",
+            out.stdout
+        );
+        assert!(out.stdout.contains("***"));
     }
 
     #[cfg(windows)]
@@ -684,11 +1175,8 @@ mod tests {
         assert!(output.contains("http://localhost:8000/v1:test-review-model:0.2"));
     }
 
-    #[cfg(all(test, feature = "test"))]
     #[tokio::test]
     async fn run_engine_stream_collects_output() {
-        let app = tauri::test::mock_app();
-        let handle = app.handle().clone();
         let mut command = if cfg!(windows) {
             tokio::process::Command::new("cmd")
         } else {
@@ -701,12 +1189,23 @@ mod tests {
         }
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
-        let out = run_engine_stream(command, &handle, "test-run")
-            .await
-            .unwrap();
+        let out = run_engine_stream::<tauri::Wry>(
+            command,
+            None,
+            "test-run-collect",
+            EngineLimits {
+                stdout_limit: 20_000,
+                stderr_limit: 20_000,
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out.stdout.contains("out-line"), "stdout: {}", out.stdout);
         assert!(out.stderr.contains("err-line"), "stderr: {}", out.stderr);
+        assert!(!out.stdout_truncated);
+        assert!(!out.stderr_truncated);
     }
 
     #[cfg(unix)]
@@ -740,5 +1239,202 @@ mod tests {
             out.stdout.trim(),
             "http://localhost:8000/v1:test-review-model:0.2"
         );
+    }
+
+    #[test]
+    fn capture_buffer_keeps_head_tail_and_counts_omitted_bytes() {
+        let buffer = CaptureBuffer::new(1_000);
+        buffer.push(&[b'a'; 10_000]);
+        buffer.push(&[b'b'; 10_000]);
+        let (text, truncated) = buffer.render();
+        assert!(truncated);
+        assert!(
+            text.starts_with('a'),
+            "head missing: {}",
+            &text[..text.len().min(80)]
+        );
+        assert!(text.contains('b'), "tail missing");
+        assert!(text.contains("bytes omitted"));
+        assert!(
+            text.len() < 2_000,
+            "buffer exceeded its limit: {}",
+            text.len()
+        );
+    }
+
+    #[test]
+    fn redact_text_masks_tokens_and_bearer_credentials() {
+        let input = "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz\nAuthorization: Bearer abcdefghijklmnopqrstuvwxyz\n";
+        let output = redact_text(input);
+        assert!(!output.contains("ghp_abcdefghijklmnopqrstuvwxyz"));
+        assert!(!output.contains("abcdefghijklmnopqrstuvwxy"));
+        assert_eq!(output.matches("***").count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_engine_stream_caps_output_and_keeps_head_tail() {
+        let mut command = tokio::process::Command::new("sh");
+        command.args([
+            "-c",
+            "i=0; while [ $i -lt 3000 ]; do echo \"out-$i\"; i=$((i+1)); done; i=0; while [ $i -lt 3000 ]; do echo \"err-$i\" >&2; i=$((i+1)); done",
+        ]);
+        command.stdout(std::process::Stdio::piped());
+        command.stderr(std::process::Stdio::piped());
+        let out = run_engine_stream::<tauri::Wry>(
+            command,
+            None,
+            "test-run-bounds",
+            EngineLimits {
+                stdout_limit: 4_096,
+                stderr_limit: 4_096,
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.exit_code, Some(0));
+        assert!(out.stdout_truncated);
+        assert!(out.stderr_truncated);
+        assert!(out.stdout.starts_with("out-0"), "stdout head missing");
+        assert!(out.stdout.contains("out-2999"), "stdout tail missing");
+        assert!(out.stderr.contains("err-2999"), "stderr tail missing");
+        assert!(
+            out.stdout.len() < 8_192,
+            "stdout buffer too large: {}",
+            out.stdout.len()
+        );
+        assert!(
+            out.stderr.len() < 8_192,
+            "stderr buffer too large: {}",
+            out.stderr.len()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_engine_stream_redacts_secrets() {
+        let mut command = tokio::process::Command::new("sh");
+        command.args([
+            "-c",
+            "printf 'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz\\nAuthorization: Bearer abcdefghijklmnopqrstuvwxyz\\n'",
+        ]);
+        command.stdout(std::process::Stdio::piped());
+        command.stderr(std::process::Stdio::piped());
+        let out = run_engine_stream::<tauri::Wry>(
+            command,
+            None,
+            "test-run-redact",
+            EngineLimits {
+                stdout_limit: 20_000,
+                stderr_limit: 20_000,
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!out.stdout.contains("ghp_abcdefghijklmnopqrstuvwxyz"));
+        assert!(!out.stdout.contains("abcdefghijklmnopqrstuvwxyz"));
+        assert!(out.stdout.contains("***"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_engine_stream_timeout_kills_child() {
+        let marker = std::env::temp_dir().join(format!(
+            "apsis-timeout-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let _ = std::fs::remove_file(&marker);
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "echo $$ > \"$1\"; exec sleep 60", "sh"]);
+        command.arg(&marker);
+        command.stdout(std::process::Stdio::piped());
+        command.stderr(std::process::Stdio::piped());
+        let started = std::time::Instant::now();
+        let result = run_engine_stream::<tauri::Wry>(
+            command,
+            None,
+            "test-run-timeout",
+            EngineLimits {
+                stdout_limit: 1_024,
+                stderr_limit: 1_024,
+                timeout: Duration::from_secs(1),
+            },
+        )
+        .await;
+        assert!(result.is_err(), "expected timeout");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let pid = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok());
+        if let Some(pid) = pid {
+            let status = std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status();
+            assert!(
+                status.map(|status| !status.success()).unwrap_or(true),
+                "child still running"
+            );
+        }
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_engine_stream_cancellation_kills_child() {
+        let marker = std::env::temp_dir().join(format!(
+            "apsis-cancel-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let _ = std::fs::remove_file(&marker);
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "echo $$ > \"$1\"; exec sleep 60", "sh"]);
+        command.arg(&marker);
+        command.stdout(std::process::Stdio::piped());
+        command.stderr(std::process::Stdio::piped());
+
+        let run_id = "test-run-cancel".to_string();
+        let cancel_id = run_id.clone();
+        let canceller = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            cancel_engine_run(&cancel_id).await
+        });
+        let result = run_engine_stream::<tauri::Wry>(
+            command,
+            None,
+            &run_id,
+            EngineLimits {
+                stdout_limit: 1_024,
+                stderr_limit: 1_024,
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await;
+        assert!(result.is_err(), "expected cancellation");
+        match result {
+            Err(error) => assert!(error.contains("cancelled")),
+            Ok(_) => panic!("expected cancellation"),
+        }
+        let canceller = tokio::time::timeout(Duration::from_secs(2), canceller)
+            .await
+            .expect("canceller hung")
+            .expect("cancellation failed");
+        assert!(canceller.is_ok());
+        let pid = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok());
+        if let Some(pid) = pid {
+            let status = std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status();
+            assert!(
+                status.map(|status| !status.success()).unwrap_or(true),
+                "child still running"
+            );
+        }
+        let _ = std::fs::remove_file(&marker);
     }
 }
