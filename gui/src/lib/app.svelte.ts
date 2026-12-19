@@ -178,6 +178,57 @@ function isAuthFailure(message: string): boolean {
   );
 }
 
+// Enterprise audit types (module scope — cannot be declared inside class body)
+type ReviewActionDto = {
+  id: string;
+  timestamp: number;
+  action: 'review' | 'approve' | 'comment' | 'request-change' | 'status-update';
+  prNumber: number;
+  repo: string;
+  user: string;
+  details: string;
+};
+
+type ReviewFilter = 'all' | 'mine' | 'by-repo' | 'by-action';
+
+type PolicyProfileDto = {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  conditions: PolicyConditionDto[];
+  actions: PolicyActionDto[];
+  createdAt: number;
+  updatedAt: number;
+  creator: string;
+};
+
+type PolicyConditionDto = {
+  type: 'check-state' | 'file-count' | 'code-owners' | 'custom';
+  operator: 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte';
+  value: string | number;
+  field: string;
+};
+
+type PolicyActionDto = {
+  type: 'notify' | 'block' | 'approve' | 'comment';
+  message: string;
+};
+
+type DriftReportDto = {
+  profileId: string;
+  repo: string;
+  violations: ViolationDto[];
+  summary: string;
+};
+
+type ViolationDto = {
+  rule: string;
+  current: string | number;
+  expected: string | number;
+  severity: 'low' | 'medium' | 'high';
+};
+
 export class AppState {
   account = $state<AccountDto | null>(null);
   githubAppLogin = $state<{ userCode: string; verificationUri: string; expiresIn: number; interval: number } | null>(null);
@@ -262,18 +313,6 @@ export class AppState {
     reviewHistory = $state<ReviewActionDto[]>([]);
     historyIndex = $state(0);
 
-    // Inline type definitions for audit types
-    type ReviewActionDto = {
-      id: string;
-      timestamp: number;
-      action: 'review' | 'approve' | 'comment' | 'request-change' | 'status-update';
-      prNumber: number;
-      repo: string;
-      user: string;
-      details: string;
-    };
-
-    type ReviewFilter = 'all' | 'mine' | 'by-repo' | 'by-action';
     reviewFilter = $state<'all' | 'mine' | 'by-repo' | 'by-action'>('all');
     reviewSearch = $state('');
     historyLoading = $state(false);
@@ -286,45 +325,7 @@ export class AppState {
     driftLoading = $state(false);
     driftError = $state<string | null>(null);
 
-    type PolicyProfileDto = {
-      id: string;
-      name: string;
-      description: string;
-      enabled: boolean;
-      conditions: PolicyConditionDto[];
-      actions: PolicyActionDto[];
-      createdAt: number;
-      updatedAt: number;
-      creator: string;
-    };
-
-    type PolicyConditionDto = {
-      type: 'check-state' | 'file-count' | 'code-owners' | 'custom';
-      operator: 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte';
-      value: string | number;
-      field: string;
-    };
-
-    type PolicyActionDto = {
-      type: 'notify' | 'block' | 'approve' | 'comment';
-      message: string;
-    };
-
-    type DriftReportDto = {
-      profileId: string;
-      repo: string;
-      violations: ViolationDto[];
-      summary: string;
-    };
-
-    type ViolationDto = {
-      rule: string;
-      current: string | number;
-      expected: string | number;
-      severity: 'low' | 'medium' | 'high';
-    };
-
-  get filteredRepos(): RepoDto[] {
+    get filteredRepos(): RepoDto[] {
     const q = this.repoQuery.trim().toLowerCase();
     if (!q) return this.repos;
     return this.repos.filter(
@@ -395,9 +396,27 @@ export class AppState {
     a.download = `apsis-review-history-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }
+    }
 
-  createPolicyProfile(): void {
+    loadOverview(): void {
+     this.navSelected = 'overview';
+     // Compute overview from existing state
+     const repos = this.repos || [];
+     const prs = this.prs || [];
+     this.overview = {
+       reviewVolume: {
+         total: prs.length,
+         passing: prs.filter(p => p.mergeable === true).length,
+         failing: prs.filter(p => p.mergeable === false).length,
+         pending: prs.filter(p => p.mergeable === null).length,
+       },
+       repositoriesNeedingAttention: repos.filter(r => (r.stars ?? 0) < 10).length,
+       recentReviewActivity: prs.slice(0, 5),
+       emptyState: prs.length === 0,
+     };
+    }
+
+    createPolicyProfile(): void {
     const id = crypto.randomUUID?.() ?? `profile-${Date.now()}`;
     const profile: PolicyProfileDto = {
       id,

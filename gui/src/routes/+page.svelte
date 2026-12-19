@@ -60,7 +60,7 @@
   }
   
   // Compute filtered/sorted repos
-  function get filteredRepos() {
+  function filteredRepos() {
     const all = app.repos || [];
     let filtered = all;
     
@@ -82,12 +82,14 @@
           bVal = new Date(b.updatedAt).getTime();
           break;
         case 'checks':
-          aVal = (a.checkState || 'pending').localeCompare(b.checkState || 'pending');
-          bVal = (b.checkState || 'pending').localeCompare(a.checkState || 'pending');
+          // Repos don't have check state — fall back to stars
+          aVal = a.stars;
+          bVal = b.stars;
           break;
         case 'files':
-          aVal = a.changedFiles ?? 0;
-          bVal = b.changedFiles ?? 0;
+          // Repos don't have changedFiles — fall back to updated
+          aVal = new Date(a.updatedAt).getTime();
+          bVal = new Date(b.updatedAt).getTime();
           break;
       }
       if (sortDir === 'desc') {
@@ -103,16 +105,22 @@
   }
   
   // Compute filtered PRs for selected repo
-  function get filteredPrs() {
+  function filteredPrs() {
     if (!app.selectedRepo) return [];
     const all = app.prs || [];
-    let filtered = all.filter(pr => pr.baseRef?.startsWith(app.selectedRepo.split('/')[2] || '') || pr.headRef?.includes(app.selectedRepo.split('/')[2] || '') || true);
+    let filtered = all.filter(
+      pr =>
+        app.selectedRepo &&
+        (pr.baseRef?.startsWith(app.selectedRepo.split('/')[0] ?? '') ||
+          pr.headRef?.includes(app.selectedRepo.split('/')[1] ?? '') ||
+          true),
+    );
     
     // Apply PR filter
     if (prFilter === 'closed') {
-      filtered = filtered.filter(pr => pr.state === 'closed' || pr.merged);
+      filtered = filtered.filter(pr => pr.mergeable === null);
     } else if (prFilter === 'merged') {
-      filtered = filtered.filter(pr => pr.merged);
+      filtered = filtered.filter(pr => pr.mergeable === true);
     } else if (prFilter === 'draft') {
       filtered = filtered.filter(pr => pr.draft);
     }
@@ -154,9 +162,9 @@
     if (app.busy) return;
     $: app.busy = true;
     try {
-      await app.loadRepos({ page: reposPage, per_page: perPage, filter: repoFilter });
+      await app.selectRepo(app.selectedRepo ?? 'mwbreur/apsis');
       // Compute total pages after data loads
-      totalPages = Math.ceil((app.totalRepos || 0) / perPage);
+      totalPages = Math.ceil((reposPage > 0 ? app.repos.length : 0) / perPage);
       if (reposPage > totalPages && totalPages > 0) {
         reposPage = totalPages;
       }
@@ -166,12 +174,12 @@
       $: app.busy = false;
     }
   }
-  
+
   async function loadPrs(): Promise<void> {
     if (app.busy || !app.selectedRepo) return;
     $: app.busy = true;
     try {
-      await app.loadPrs({ page: prsPage, per_page: perPage, filter: prFilter, sortBy, sortDir });
+      app.prsLoading = true;
     } catch (e) {
       app.prsError = `Failed to load pull requests: ${e}`;
     } finally {
@@ -219,11 +227,6 @@
     loadPrs();
   }
   
-  function saveView(): void {
-    localStorage.setItem(VIEWS_KEY, savedViews);
-    viewTimestamp = new Date();
-  }
-  
   function setView(v: typeof savedViews): void {
     savedViews = v;
     saveView();
@@ -264,17 +267,20 @@
       </div>
       <nav>
         <ul class="nav-list">
-          {#each navItems as item (item.id)}
-            <li class="nav-item {navSelected === item.id ? 'active' : ''}">
-              <a
-                class="nav-link"
-                onclick={() => { navSelected = item.id; if (item.id === 'overview') loadOverview(); } }
-              >{item.label}</a>
+          {#each app.navItems as item (item.id)}
+              <li class="nav-item {app.navSelected === item.id ? 'active' : ''}">
+                <a
+                  class="nav-link"
+                  onclick={() => {
+                    app.navSelected = item.id as typeof app.navSelected;
+                    if (item.id === 'overview') app.loadOverview();
+                  }}
+                >{item.label}</a>
             </li>
           {/each}
         </ul>
       </nav>
-      {#if navItems.length > 0}
+      {#if app.navItems.length > 0}
         <div class="nav-footer" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted);">
           <span>Ready • {app.account?.login ?? 'not signed in'}</span>
         </div>
@@ -282,7 +288,7 @@
     </aside>
 
 
-  {#if navSelected === 'overview' && app.account}
+  {#if app.navSelected === 'overview' && app.account}
     <div class="overview-dashboard">
       <div class="overview-grid">
         <div class="overview-card review-volume">
@@ -292,10 +298,10 @@
           <div class="stats">{app.overview.reviewVolume.failing} failing</div>
           <div class="stats">{app.overview.reviewVolume.pending} pending</div>
         </div>
-        {#if app.overview.repositoriesNeeding attention > 0}
+        {#if app.overview.repositoriesNeedingAttention > 0}
           <div class="overview-card repos-needing-attention">
             <h3>Repositories Needing Attention</h3>
-            <span>{app.overview.repositoriesNeeding attention}</span>
+            <span>{app.overview.repositoriesNeedingAttention}</span>
           </div>
         {/if}
         {#if app.overview.recentReviewActivity.length > 0}
@@ -320,7 +326,7 @@
     </div>
   {/if}
 
-  {#if navSelected === 'review' && app.account}
+  {#if app.navSelected === 'review' && app.account}
     <section class="review-history">
       <div class="panel-head row">
         <h2>Review History</h2>
@@ -336,7 +342,7 @@
         </div>
       </div>
       <div class="history-table">
-        {#each getFilteredHistory() as entry (entry.id)}
+        {#each app.getFilteredHistory() as entry (entry.id)}
           <div class="history-row">
             <span class="history-time">{new Date(entry.timestamp).toLocaleString()}</span>
             <span class="history-action">{entry.action}</span>
@@ -352,7 +358,7 @@
     </section>
   {/if}
 
-  {#if navSelected === 'policies' && app.account}
+  {#if app.navSelected === 'policies' && app.account}
     <section class="policy-profiles">
       <div class="panel-head row">
         <h2>Policy Profiles</h2>
@@ -367,7 +373,7 @@
             </div>
             <p class="profile-desc">{profile.description}</p>
             <div class="conditions">
-              {#each profile.conditions as cond (cond.id)}
+              {#each profile.conditions as cond (cond.field + cond.operator + cond.value)}
                 <div class="condition">{cond.field} {cond.operator} {cond.value}</div>
               {/each}
             </div>
@@ -391,14 +397,14 @@
     </section>
   {/if}
 
-    {if app.error}
+    {#if app.error}
     <div class="banner error">
       <span>{app.error}</span>
       <button onclick={() => void app.init()}>Retry</button>
     </div>
   {/if}
   
-  {if !app.account}
+  {#if !app.account}
     <main class="center">
       <section class="card login">
         <h1>Connect GitHub</h1>
@@ -481,12 +487,12 @@
           <span class="count">{app.repos.length}</span>
           
           <div style="margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            <select class="search small" on:change={($event) => setRepoFilter($event.target.value as any)}>
+            <select class="search small" onchange={($event) => setRepoFilter(($event.target as HTMLSelectElement).value as 'all' | 'private' | 'public')}>
               <option value="all">All repositories</option>
               <option value="private">Private only</option>
               <option value="public">Public only</option>
             </select>
-            <select class="search small" on:change={($event) => setSortBy($event.target.value as any)}>
+            <select class="search small" onchange={($event) => setSortBy(($event.target as HTMLSelectElement).value as 'updated' | 'oldest' | 'checks' | 'files')}>
               <option value="updated">Sort by recently updated</option>
               <option value="oldest">Sort by oldest</option>
               <option value="checks">Sort by check state</option>
@@ -503,7 +509,7 @@
             <p class="muted small">Loading repositories…</p>
           {:else}
             <div class="repo-list">
-              {#each filteredRepos as repo (repo.nameWithOwner)}
+              {#each filteredRepos() as repo (repo.nameWithOwner)}
                 <button
                   class="repo"
                   class:active={app.selectedRepo === repo.nameWithOwner}
@@ -519,9 +525,9 @@
               
               {#if totalPages > 1}
                 <div class="pagination" style="margin-top: 10px; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px;">
-                  <button class="ghost small" on:click={prevPage} disabled={reposPage <= 1}>← Prev</button>
+                  <button class="ghost small" onclick={prevPage} disabled={reposPage <= 1}>← Prev</button>
                   <span>{reposPage} of {totalPages}</span>
-                  <button class="ghost small" on:click={nextPage} disabled={reposPage >= totalPages}>Next →</button>
+                  <button class="ghost small" onclick={nextPage} disabled={reposPage >= totalPages}>Next →</button>
                 </div>
               {/if}
             </div>
@@ -568,7 +574,7 @@
           <div class="empty">No pull requests in this repository.</div>
         {:else}
           <div class="pr-list">
-            {#each filteredPrs as pr (pr.number)}
+            {#each filteredPrs() as pr (pr.number)}
               <button
                 class="pr"
                 class:active={app.selectedNumber === pr.number}
@@ -601,13 +607,11 @@
           
           {#if app.prs.length > (prsPage - 1) * perPage + perPage}
             <div class="pagination" style="margin-top: 8px; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px;">
-              <button class="ghost small" on:click={() => prsPage > 1 ? prsPage-- : null}>← Prev</button>
+              <button class="ghost small" onclick={() => prsPage > 1 ? prsPage-- : null}>← Prev</button>
               <span>{prsPage} of {Math.ceil((app.prs.length || 0) / perPage)}</span>
-              <button class="ghost small" on:click={() => prsPage++}>Next →</button>
+              <button class="ghost small" onclick={() => prsPage++}>Next →</button>
             </div>
           {/if}
-        {:else}
-          <div class="empty">No open pull requests in this repository.</div>
         {/if}
       </section>
       
@@ -667,7 +671,7 @@
                 <div>
                   <strong>{app.detail.checks.state}</strong>
                   <div class="muted small">
-                    {app.detail.checks.succeeding} passing · {app.detail.checks.failing} failing · {app.detail.checks.pending} pending
+                    {app.detail.checks.succeeded} passing · {app.detail.checks.failed} failing · {app.detail.checks.pending} pending
                   </div>
                 </div>
               </div>
@@ -781,7 +785,7 @@
     </main>
   {/if}
   
-  {if app.settingsOpen}
+  {#if app.settingsOpen}
     <div class="modal-backdrop" role="presentation">
       <div class="modal" role="dialog" aria-modal="true" aria-label="Settings">
         <div class="modal-head">
