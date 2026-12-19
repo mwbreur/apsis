@@ -384,6 +384,48 @@ impl Api {
         })
     }
 
+    /// Read-only scopes the credential was granted, taken from GitHub's
+    /// `X-OAuth-Scopes` response header. A GitHub App installation token has no
+    /// OAuth scopes, so an empty list simply means "scopes do not apply" rather
+    /// than being an error — a 401 must never be masked as "no scopes", because
+    /// that is exactly the revoked-token case the UI has to surface.
+    pub async fn token_scopes(&self) -> Result<Vec<String>, String> {
+        let response = self
+            .client
+            .get(self.url("/user"))
+            .bearer_auth(&self.token)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+            .await
+            .map_err(|e| format!("network error: {e}"))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(public_error(status.as_u16(), ""));
+        }
+        let scopes = response
+            .headers()
+            .get("x-oauth-scopes")
+            .and_then(|header| header.to_str().ok())
+            .map(|scopes_str| {
+                scopes_str
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(scopes)
+    }
+
+    /// The repositories this credential can actually read, as `owner/name`.
+    /// Surfaces "what did the App install grant me" without inventing a second
+    /// query path, so the App and PAT modes report identically.
+    pub async fn reachable_repositories(&self) -> Result<Vec<String>, String> {
+        let repos = self.list_repos(100).await?;
+        Ok(repos.into_iter().map(|r| r.name_with_owner).collect())
+    }
+
     pub async fn list_repos(&self, first: u32) -> Result<Vec<RepoDto>, String> {
         #[derive(Deserialize)]
         struct Response {

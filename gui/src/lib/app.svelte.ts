@@ -5,6 +5,7 @@ import {
   type AccountDto,
   type CheckRunDto,
   type CheckState,
+  type CredentialStatusDto,
   type EngineLogEvent,
   type EngineStatusEvent,
   type LlmSettings,
@@ -189,6 +190,7 @@ class AppState {
   detail = $state<PrDetailDto | null>(null);
   detailLoading = $state(false);
   detailError = $state<string | null>(null);
+  credentialStatus = $state<CredentialStatusDto | null>(null);
   workspace = $state('');
   engine = $state('apsis');
   engineArgsText = $state('');
@@ -459,15 +461,16 @@ class AppState {
   }
 
   async openSettings(): Promise<void> {
-      this.settingsOpen = true;
-      this.settingsError = null;
-      if (!isTauri()) return;
-      try {
-        this.githubSaved = await api.hasToken();
-      } catch (err) {
-        this.settingsError = `Could not read token status: ${errorMessage(err)}`;
-      }
+    this.settingsOpen = true;
+    this.settingsError = null;
+    if (!isTauri()) return;
+    try {
+      this.githubSaved = await api.hasToken();
+      this.credentialStatus = await api.credentialStatus();
+    } catch (err) {
+      this.settingsError = `Could not read token status: ${errorMessage(err)}`;
     }
+  }
 
     closeSettings(): void {
       this.settingsOpen = false;
@@ -871,6 +874,7 @@ class AppState {
     this.selectedNumber = null;
     this.selectedRepo = null;
     this.demo = false;
+    this.credentialStatus = null;
   }
 }
 

@@ -47,6 +47,14 @@ impl AppState {
     fn token(&self) -> Option<String> {
         self.token.lock().ok().and_then(|token| token.clone())
     }
+
+    /// Drop any pending device authorization so an in-flight poll cannot
+    /// complete after the user cancelled or navigated away.
+    fn cancel_pending_device(&self) {
+        if let Ok(mut guard) = self.pending_device.lock() {
+            *guard = None;
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -113,13 +121,28 @@ async fn refresh_access_token(
     Ok(Some(access))
 }
 
+/// Decide what to do with a stored GitHub App session after a failed refresh.
+///
+/// A transient GitHub failure (5xx, network) must never destroy a still-valid
+/// refresh credential: the next start should retry. A rejected credential
+/// (`invalid_grant`, revoked App installation) cannot be recovered and must be
+/// cleared so the user is asked to reauthorize.
+fn refresh_failure_is_fatal(error: &str) -> bool {
+    let lowered = error.to_lowercase();
+    if lowered.contains("invalid_grant") || lowered.contains("bad_verification_code") {
+        return true;
+    }
+    // A revoked installation or deleted App surfaces as 401/403 on refresh.
+    is_reauthorization_required(error) || lowered.contains("401") || lowered.contains("403")
+}
+
 async fn token_from_state(state: &AppState) -> Result<Option<String>, String> {
     let token = stored_token(state)?;
     let Some(token) = token else {
         return Ok(None);
     };
     let needs_refresh = match auth::read_app_session()? {
-        Some((_, _, expires_at)) => expires_at <= unix_now().saturating_add(60),
+        Some((_, _, expires_at)) => token_needs_refresh(expires_at, unix_now()),
         None => return Ok(Some(token)),
     };
     if !needs_refresh {
@@ -137,10 +160,33 @@ async fn token_from_state(state: &AppState) -> Result<Option<String>, String> {
     let Some((refresh, client_id, expires_at)) = auth::read_app_session()? else {
         return Ok(Some(token));
     };
-    if expires_at > unix_now().saturating_add(60) {
+    if !token_needs_refresh(expires_at, unix_now()) {
         return Ok(Some(token));
     }
-    refresh_access_token(state, refresh, client_id).await
+    match refresh_access_token(state, refresh, client_id).await {
+        Ok(Some(refreshed)) => Ok(Some(refreshed)),
+        Ok(None) => Ok(None),
+        Err(err) => {
+            if refresh_failure_is_fatal(&err) {
+                // The credential itself is rejected; the user must reauthorize.
+                let _ = auth::clear_token();
+                let _ = auth::clear_app_session();
+                state.set_token(None);
+                return Err(format!(
+                    "{err}. Your GitHub App authorization is no longer valid; sign in again."
+                ));
+            }
+            // Transient GitHub failure: keep the refresh credential so the next
+            // attempt can retry with the same still-valid refresh token.
+            Err(format!("{err}. Retry in a moment."))
+        }
+    }
+}
+
+/// An access token is refreshed slightly before it actually expires so a
+/// request never races the expiry boundary.
+fn token_needs_refresh(expires_at: u64, now: u64) -> bool {
+    expires_at <= now.saturating_add(60)
 }
 
 async fn api_from_state(state: &AppState) -> Result<Api, String> {
@@ -178,6 +224,51 @@ struct DeviceAuthPollDto {
     account: Option<AccountDto>,
 }
 
+/// Which credential the console is currently using.
+///
+/// The frontend only ever sees the *kind* of credential, never the token
+/// itself. `pat` means a user-supplied personal access token, `github_app`
+/// means a GitHub App device-flow session backed by a refresh token.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CredentialStatusDto {
+    kind: String,
+    /// Client ID of the GitHub App, when a GitHub App session is stored.
+    client_id: Option<String>,
+    /// Unix timestamp at which the current access token expires.
+    expires_at: Option<u64>,
+    /// Scopes the credential was granted, as reported by GitHub.
+    scopes: Vec<String>,
+    /// The repositories the credential can actually read.
+    repositories: Vec<String>,
+    /// False when the stored credential was rejected (revoked/expired and not
+    /// refreshable), so the UI can say "reauthorize" instead of "signed in".
+    valid: bool,
+    /// Why the credential is unusable, when it is.
+    error: Option<String>,
+}
+
+/// The exact read-only permissions the Console needs from a GitHub App.
+///
+/// Kept next to the code so the documentation and the actual API calls stay
+/// in sync.
+const REQUIRED_APP_PERMISSIONS: &[(&str, &str)] = &[
+    ("Metadata", "read-only"),
+    ("Contents", "read-only"),
+    ("Pull requests", "read-only"),
+    ("Issues", "read-only"),
+    ("Checks", "read-only"),
+    ("Commit statuses", "read-only"),
+    ("Actions", "read-only"),
+];
+
+fn required_app_permissions() -> Vec<String> {
+    REQUIRED_APP_PERMISSIONS
+        .iter()
+        .map(|(name, level)| format!("{name}: {level}"))
+        .collect()
+}
+
 fn device_error_is_terminal(error: &str) -> bool {
     matches!(
         error,
@@ -187,6 +278,26 @@ fn device_error_is_terminal(error: &str) -> bool {
             | "bad_device_code"
             | "bad_verification_code"
     )
+}
+
+/// True while `pending` is still the device authorization the state tracks.
+///
+/// A cancel clears `pending_device`; a *different* login replaces it. Either
+/// way the in-flight poll must stop, so it re-checks identity by device code
+/// after the network round-trip rather than trusting a stale snapshot.
+fn pending_device_still_tracked(state: &AppState, pending: &PendingDeviceAuth) -> bool {
+    state
+        .pending_device
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|current| current.device_code == pending.device_code))
+        .unwrap_or(false)
+}
+
+/// GitHub returns `401` for revoked or expired tokens. The message must tell
+/// the user whether to retry or to reauthorize, so classify it here.
+fn is_reauthorization_required(error: &str) -> bool {
+    error.contains("401") || error.to_lowercase().contains("bad credentials")
 }
 
 #[tauri::command]
@@ -267,6 +378,11 @@ async fn poll_github_app_login(state: State<'_, AppState>) -> Result<DeviceAuthP
 
     if let Some(error) = response.error {
         if error == "authorization_pending" {
+            // A cancel may have landed while this poll was in flight; a pending
+            // login that is no longer tracked must not keep being polled.
+            if !pending_device_still_tracked(&state, &pending) {
+                return Err("GitHub App login was cancelled.".into());
+            }
             return Ok(DeviceAuthPollDto {
                 complete: false,
                 interval: pending.interval,
@@ -309,6 +425,11 @@ async fn poll_github_app_login(state: State<'_, AppState>) -> Result<DeviceAuthP
         "GitHub did not return a refresh token; ensure offline_access is enabled.".to_string()
     })?;
     let expires_at = unix_now().saturating_add(response.expires_in.unwrap_or(28_800));
+    // The user may have cancelled while this exchange was in flight. Saving the
+    // token then would silently sign them back in after they pressed cancel.
+    if !pending_device_still_tracked(&state, &pending) {
+        return Err("GitHub App login was cancelled.".into());
+    }
     auth::save_token(&access)?;
     auth::save_app_session(&refresh, &pending.client_id, expires_at)?;
     state.set_token(Some(access.clone()));
@@ -330,6 +451,61 @@ async fn poll_github_app_login(state: State<'_, AppState>) -> Result<DeviceAuthP
             Err(err)
         }
     }
+}
+
+/// Report which credential the console is using, without exposing it.
+///
+/// The frontend uses this to label the sign-in method and to show the granted
+/// permissions, so the user can confirm the App has read-only access.
+#[tauri::command]
+async fn credential_status(state: State<'_, AppState>) -> Result<CredentialStatusDto, String> {
+    let app_session = auth::read_app_session()?;
+    let token_present = stored_token(&state)?.is_some();
+
+    let (kind, client_id, expires_at) = match app_session {
+        Some((_, client_id, expires_at)) => ("github_app", Some(client_id), Some(expires_at)),
+        None if token_present => ("pat", None, None),
+        None => return Ok(CredentialStatusDto {
+            kind: "none".to_string(),
+            client_id: None,
+            expires_at: None,
+            scopes: Vec::new(),
+            repositories: Vec::new(),
+            valid: false,
+            error: None,
+        }),
+    };
+
+    // Ask GitHub what the credential can actually reach. A failure here is not
+    // an error of this command: it means the stored credential is rejected, so
+    // report it as invalid and let the UI offer reauthorization.
+    let (scopes, repositories, valid, error) = match api_from_state(&state).await {
+        Ok(api) => match (api.token_scopes().await, api.reachable_repositories().await) {
+            (Ok(scopes), Ok(repos)) => (scopes, repos, true, None),
+            (Err(err), _) | (_, Err(err)) => (Vec::new(), Vec::new(), false, Some(err)),
+        },
+        Err(err) => (Vec::new(), Vec::new(), false, Some(err)),
+    };
+
+    Ok(CredentialStatusDto {
+        kind: kind.to_string(),
+        client_id,
+        expires_at,
+        scopes,
+        repositories,
+        valid,
+        error,
+    })
+}
+
+/// Cancel a pending GitHub App device authorization.
+///
+/// The device code is dropped from process memory so a late poll cannot
+/// complete a login the user already abandoned.
+#[tauri::command]
+fn cancel_github_app_login(state: State<'_, AppState>) -> Result<(), String> {
+    state.cancel_pending_device();
+    Ok(())
 }
 
 #[tauri::command]
@@ -531,6 +707,8 @@ pub fn run() {
             save_token,
             start_github_app_login,
             poll_github_app_login,
+            cancel_github_app_login,
+            credential_status,
             whoami,
             has_token,
             clear_token,
