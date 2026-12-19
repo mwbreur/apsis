@@ -34,6 +34,7 @@ jobs:
           cache: npm
           cache-dependency-path: gui/package-lock.json
       - run: npm ci
+      - run: npm run test
       - run: npm run check
       - run: npm run build
 
