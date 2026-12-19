@@ -20,6 +20,13 @@ All notable changes to Apsis are documented here.
 ## 0.0.8
 
 ### Added
+- Python 3.10/3.12/3.13 on Ubuntu and Windows, native Rust backend tests, CodeQL,
+  dependency review, and Dependabot ([#9](https://github.com/mwbreur/apsis/pull/9)).
+- Tagged release version checks, Windows NSIS builds, SHA-256 manifests, SPDX SBOM,
+  and build provenance attestations ([#10](https://github.com/mwbreur/apsis/pull/10)).
+- Deterministic organization/team/repository policy resolution with enforced trusted
+  constraints, a resolver CLI, and tests ([#11](https://github.com/mwbreur/apsis/pull/11)).
+- Secret-free local JSONL audit events with JSON/CSV export ([#12](https://github.com/mwbreur/apsis/pull/12)).
 - GitHub App device-flow sign-in with keyring-backed refresh tokens and hardened
   session handling ([#13](https://github.com/mwbreur/apsis/pull/13)).
   - `apsis credential-status` command reports credential kind, scopes, and reachable repositories.
@@ -34,20 +41,10 @@ All notable changes to Apsis are documented here.
 - Engine output memory bounded and child termination guaranteed on timeout ([#24](https://github.com/mwbreur/apsis/issues/24)).
 - Stale repository and pull-request responses no longer overwrite current selection in the Console ([#17](https://github.com/mwbreur/apsis/issues/17)).
 
-## Unreleased
+## 0.0.9
+### Unreleased
 
-### Added
-- Python 3.10/3.12/3.13 on Ubuntu and Windows, native Rust backend tests, CodeQL,
-  dependency review, and Dependabot ([#9](https://github.com/mwbreur/apsis/pull/9)).
-- Tagged release version checks, Windows NSIS builds, SHA-256 manifests, SPDX SBOM,
-  and build provenance attestations ([#10](https://github.com/mwbreur/apsis/pull/10)).
-- Deterministic organization/team/repository policy resolution with enforced trusted
-  constraints, a resolver CLI, and tests ([#11](https://github.com/mwbreur/apsis/pull/11)).
-- Secret-free local JSONL audit events with JSON/CSV export ([#12](https://github.com/mwbreur/apsis/pull/12)).
-
-These changes are merged on `main` and will ship in the next release. The current
-automated desktop release target remains Windows NSIS and is unsigned until signing
-credentials are configured. See [the next-release checklist](docs/ROADMAP.md).
+Platform support: Windows NSIS is the automated release target; macOS DragNDrop and Linux AppImage builds are produced by the release workflow but release-level signing/notarization is not yet configured.
 
 ## 0.0.6
 
