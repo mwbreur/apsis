@@ -111,7 +111,7 @@ jobs:
 
   provenance:
     name: Generate SBOMs and provenance attestations
-    needs: [build-linux, build-macos, build-windows]
+    needs: [build-linux, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -122,10 +122,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: apsis-linux-appimage
-          path: release-output
-      - uses: actions/download-artifact@v4
-        with:
-          name: apsis-macos-dmg
           path: release-output
       - uses: actions/download-artifact@v4
         with:
@@ -142,11 +138,6 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: release-output/*-*-linux-*.appimage
-          release-file: release-output/apsis-source-sbom.spdx.json
-      - name: Attest macOS DragNDrop and SBOM provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: release-output/*-*-dmg
           release-file: release-output/apsis-source-sbom.spdx.json
       - name: Attest Windows NSIS and SBOM provenance
         uses: actions/attest-build-provenance@v2
