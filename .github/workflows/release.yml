@@ -1,5 +1,4 @@
 name: Release
-
 on:
   push:
     tags:
@@ -42,6 +41,10 @@ jobs:
       - name: Install locked frontend dependencies
         working-directory: gui
         run: npm ci
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libsecret-1-dev libayatls-1.1-dev
       - name: Build Linux AppImage
         working-directory: gui
         run: npm run tauri -- build --bundles appimage
@@ -49,7 +52,7 @@ jobs:
         working-directory: gui
         shell: bash
         run: |
-          pushd gui/src-tauri/target/release/bundle/appimage
+          pushd src-tauri/target/release/bundle/appimage
           sha256sum * > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
@@ -82,7 +85,7 @@ jobs:
         working-directory: gui
         shell: bash
         run: |
-          pushd gui/src-tauri/target/release/bundle/dmg
+          pushd src-tauri/target/release/bundle/dmg
           sha256sum *.dmg > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
@@ -197,6 +200,7 @@ jobs:
           gh release create "${{ github.ref_name }}" release-output/* \
             --title "Apsis ${{ github.ref_name }}" \
             --body "
+
             ## Apsis ${{ github.ref_name }}
 
             ### Downloads

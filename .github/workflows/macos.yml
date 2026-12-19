@@ -1,5 +1,4 @@
 name: macOS Build
-
 on:
   push:
     tags:
@@ -37,7 +36,7 @@ jobs:
         working-directory: gui
         shell: bash
         run: |
-          pushd gui/src-tauri/target/release/bundle/dmg
+          pushd src-tauri/target/release/bundle/dmg
           sha256sum *.dmg > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
