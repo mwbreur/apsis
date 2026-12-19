@@ -24,23 +24,27 @@ def toml_section_version(path: Path, section: str) -> str:
     raise ValueError(f"version not found in [{section}] in {path}")
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        print("usage: check_versions.py vX.Y.Z", file=sys.stderr)
-        return 2
-    tag = sys.argv[1]
+def load_versions(root: Path) -> dict[str, str]:
+    return {
+        "pyproject.toml": toml_section_version(root / "pyproject.toml", "project"),
+        "gui/package.json": json.loads(
+            (root / "gui/package.json").read_text(encoding="utf-8")
+        )["version"],
+        "gui/src-tauri/Cargo.toml": toml_section_version(
+            root / "gui/src-tauri/Cargo.toml", "package"
+        ),
+        "gui/src-tauri/tauri.conf.json": json.loads(
+            (root / "gui/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
+        )["version"],
+    }
+
+
+def check_versions(root: Path, tag: str) -> int:
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         print(f"invalid release tag: {tag!r}; expected vMAJOR.MINOR.PATCH", file=sys.stderr)
         return 2
     expected = tag[1:]
-    versions = {
-        "pyproject.toml": toml_section_version(ROOT / "pyproject.toml", "project"),
-        "gui/package.json": json.loads((ROOT / "gui/package.json").read_text(encoding="utf-8"))["version"],
-        "gui/src-tauri/Cargo.toml": toml_section_version(ROOT / "gui/src-tauri/Cargo.toml", "package"),
-        "gui/src-tauri/tauri.conf.json": json.loads(
-            (ROOT / "gui/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
-        )["version"],
-    }
+    versions = load_versions(root)
     mismatches = {name: version for name, version in versions.items() if version != expected}
     if mismatches:
         print(f"release tag {tag} expects {expected}, but found:", file=sys.stderr)
@@ -49,6 +53,13 @@ def main() -> int:
         return 1
     print(f"All Apsis package versions match {tag}.")
     return 0
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: check_versions.py vX.Y.Z", file=sys.stderr)
+        return 2
+    return check_versions(ROOT, sys.argv[1])
 
 
 if __name__ == "__main__":
