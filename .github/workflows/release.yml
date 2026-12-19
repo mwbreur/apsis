@@ -137,7 +137,7 @@ jobs:
       - name: Attest Linux AppImage provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-output/*.appimage
+          subject-path: release-output/*.AppImage
       - name: Attest Windows NSIS provenance
         uses: actions/attest-build-provenance@v2
         with:
