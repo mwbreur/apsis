@@ -290,7 +290,11 @@ fn pending_device_still_tracked(state: &AppState, pending: &PendingDeviceAuth) -
         .pending_device
         .lock()
         .ok()
-        .and_then(|guard| guard.as_ref().map(|current| current.device_code == pending.device_code))
+        .and_then(|guard| {
+            guard
+                .as_ref()
+                .map(|current| current.device_code == pending.device_code)
+        })
         .unwrap_or(false)
 }
 
@@ -465,15 +469,17 @@ async fn credential_status(state: State<'_, AppState>) -> Result<CredentialStatu
     let (kind, client_id, expires_at) = match app_session {
         Some((_, client_id, expires_at)) => ("github_app", Some(client_id), Some(expires_at)),
         None if token_present => ("pat", None, None),
-        None => return Ok(CredentialStatusDto {
-            kind: "none".to_string(),
-            client_id: None,
-            expires_at: None,
-            scopes: Vec::new(),
-            repositories: Vec::new(),
-            valid: false,
-            error: None,
-        }),
+        None => {
+            return Ok(CredentialStatusDto {
+                kind: "none".to_string(),
+                client_id: None,
+                expires_at: None,
+                scopes: Vec::new(),
+                repositories: Vec::new(),
+                valid: false,
+                error: None,
+            })
+        }
     };
 
     // Ask GitHub what the credential can actually reach. A failure here is not
