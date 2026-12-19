@@ -693,7 +693,7 @@ async fn pump_stream<R: Runtime>(
                 start = index + 1;
             }
         }
-        line.extend_from_slice(&chunk[start..]);
+        line.extend_from_slice(&chunk[start..read]);
         if line.len() > MAX_LINE_BYTES {
             let text = redact_text(&String::from_utf8_lossy(&line));
             let trimmed = text.trim_end_matches(['\r', '\n']);
@@ -1211,20 +1211,16 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn run_engine_passes_llm_settings_unix() {
-        let script =
-            std::env::temp_dir().join(format!("apsis-llm-settings-{}.sh", std::process::id()));
-        std::fs::write(
-            &script,
-            "printf '%s:%s:%s' \"$APSIS_LLM_BASE_URL\" \"$APSIS_LLM_REVIEW_MODEL\" \"$APSIS_LLM_TEMPERATURE\"\n",
-        )
-        .unwrap();
         let result = run_engine(
             DryRunArgs {
                 repo: "o/r".into(),
                 number: 2,
                 workspace: None,
-                engine: "/bin/sh".into(),
-                engine_args: vec![script.to_string_lossy().into()],
+                engine: "sh".into(),
+                engine_args: vec![
+                    "-c".into(),
+                    "printf '%s:%s:%s' \"$APSIS_LLM_BASE_URL\" \"$APSIS_LLM_REVIEW_MODEL\" \"$APSIS_LLM_TEMPERATURE\"".into(),
+                ],
                 llm: LlmSettings {
                     base_url: "http://localhost:8000/v1".into(),
                     provider: "hermes".into(),
@@ -1236,7 +1232,6 @@ mod tests {
             "test-token",
         )
         .await;
-        let _ = std::fs::remove_file(&script);
         let out = result.unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert_eq!(
@@ -1277,14 +1272,22 @@ mod tests {
         assert_eq!(output.matches("***").count(), 2);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn run_engine_stream_caps_output_and_keeps_head_tail() {
-        let mut command = tokio::process::Command::new("sh");
-        command.args([
-            "-c",
-            "seq 1 3000 | sed 's/^/out-/'; seq 1 3000 | sed 's/^/err-/' >&2",
-        ]);
+        let script = if cfg!(windows) {
+            "0..2999 | ForEach-Object { \"out-$_\" }; 0..2999 | ForEach-Object { [Console]::Error.WriteLine(\"err-$_\") }"
+        } else {
+            "seq 0 2999 | sed 's/^/out-/'; seq 0 2999 | sed 's/^/err-/' >&2"
+        };
+        let mut command = if cfg!(windows) {
+            let mut command = tokio::process::Command::new("powershell");
+            command.args(["-NoProfile", "-Command", script]);
+            command
+        } else {
+            let mut command = tokio::process::Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
         let out = run_engine_stream::<tauri::Wry>(
@@ -1302,7 +1305,11 @@ mod tests {
         assert_eq!(out.exit_code, Some(0));
         assert!(out.stdout_truncated);
         assert!(out.stderr_truncated);
-        assert!(out.stdout.starts_with("out-0"), "stdout head missing");
+        assert!(
+            out.stdout.starts_with("out-0"),
+            "stdout head missing: {:?}",
+            &out.stdout[..out.stdout.len().min(200)]
+        );
         assert!(
             out.stdout.contains("out-2999"),
             "stdout tail missing: len={} count={} tail={:?}",
