@@ -162,6 +162,8 @@ jobs:
           name: apsis-provenance
           path: release-output
       - name: Publish GitHub release with all artifacts
+      - name: Delete existing release if present
+        run: gh release delete "${{ github.ref_name }}" --yes || true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
