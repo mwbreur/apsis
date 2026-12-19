@@ -458,6 +458,16 @@ class AppState {
     }
   }
 
+  closeDetail(): void {
+    this.selectedNumber = null;
+    this.detail = null;
+    this.detailLoading = false;
+    this.detailError = null;
+    this.dryRunOutput = null;
+    this.dryRunError = null;
+    this.dryRunLog = { stdout: '', stderr: '' };
+  }
+
   async openSettings(): Promise<void> {
       this.settingsOpen = true;
       this.settingsError = null;
