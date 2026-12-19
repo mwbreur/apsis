@@ -83,6 +83,8 @@ export interface RunOutputDto {
   exitCode: number | null;
   stdout: string;
   stderr: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
 }
 
 export interface EngineLogEvent {
@@ -93,7 +95,7 @@ export interface EngineLogEvent {
 
 export interface EngineStatusEvent {
   runId: string;
-  phase: 'starting' | 'running' | 'finished' | 'error';
+  phase: 'starting' | 'running' | 'finished' | 'error' | 'warning' | 'cancelled';
   message: string;
   exitCode: number | null;
 }
@@ -169,6 +171,7 @@ export const api = {
   startGithubAppLogin: (clientId: string) => invoke<DeviceAuthStartDto>('start_github_app_login', { clientId }),
   pollGithubAppLogin: () => invoke<DeviceAuthPollDto>('poll_github_app_login'),
   clearToken: () => invoke<void>('clear_token'),
+  cancelEngine: (runId: string) => invoke<void>('cancel_engine_run_command', { runId }),
   saveLlmApiKey: (key: string) => invoke<void>('save_llm_api_key', { key }),
   hasLlmApiKey: () => invoke<boolean>('has_llm_api_key'),
   clearLlmApiKey: () => invoke<void>('clear_llm_api_key'),

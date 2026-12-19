@@ -343,6 +343,9 @@
               <button class="primary small" disabled={app.dryRunRunning} onclick={() => void app.runDryRun()}>
                 {app.dryRunRunning ? 'Running engine…' : 'Run dry run'}
               </button>
+              <button class="small" disabled={!app.dryRunRunning} onclick={() => void app.cancelDryRun()}>
+                Cancel
+              </button>
 
               <div class="settings-actions">
                 <button class="small" onclick={() => void app.locateEngine()} disabled={app.engineLocating}>
@@ -353,6 +356,11 @@
 
               {#if app.dryRunError}
                 <div class="banner error"><span>{app.dryRunError}</span></div>
+              {/if}
+              {#if app.dryRunOutput && (app.dryRunOutput.stdoutTruncated || app.dryRunOutput.stderrTruncated)}
+                <div class="banner warning">
+                  <span>Engine output was truncated; the final text shows the head and tail.</span>
+                </div>
               {/if}
 
               <p class="muted small">

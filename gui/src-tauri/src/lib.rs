@@ -544,7 +544,8 @@ pub fn run() {
             open_external,
             test_llm_connection,
             sweep,
-            dry_run
+            dry_run,
+            engine::cancel_engine_run_command
         ])
         .run(tauri::generate_context!())
         .expect("failed to run app");
