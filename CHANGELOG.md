@@ -17,6 +17,23 @@ All notable changes to Apsis are documented here.
   when the GraphQL detail query returns 500, so PR details load when GraphQL is
   briefly unavailable.
 
+## 0.0.8
+
+### Added
+- GitHub App device-flow sign-in with keyring-backed refresh tokens and hardened
+  session handling ([#13](https://github.com/mwbreur/apsis/pull/13)).
+  - `apsis credential-status` command reports credential kind, scopes, and reachable repositories.
+  - Console Settings shows credential method, client ID, expiry, scopes, and repository access.
+  - Refresh failures classified as fatal (revoked/invalid_grant) or transient (5xx/network) so users are asked to reauthorize only when needed.
+  - Pending device-flow login can be cancelled without leaving a stale token.
+- macOS DragNDrop build separated into its own workflow (`.github/workflows/macos.yml`) triggered on tag push and `workflow_dispatch` ([#14](https://github.com/mwbreur/apsis/pull/14)).
+- Responsive Console layout with breakpoints at 1280px, 1024px, 960px, and 800px; visible focus outlines; Escape closes dialogs and detail panel ([#16](https://github.com/mwbreur/apsis/pull/16)).
+- Simplified engine streaming: bounded capture (200 KB), no cancellation API, timeout kills child process on Windows and Unix.
+
+### Fixed
+- Engine output memory bounded and child termination guaranteed on timeout ([#24](https://github.com/mwbreur/apsis/issues/24)).
+- Stale repository and pull-request responses no longer overwrite current selection in the Console ([#17](https://github.com/mwbreur/apsis/issues/17)).
+
 ## Unreleased
 
 ### Added
@@ -27,8 +44,6 @@ All notable changes to Apsis are documented here.
 - Deterministic organization/team/repository policy resolution with enforced trusted
   constraints, a resolver CLI, and tests ([#11](https://github.com/mwbreur/apsis/pull/11)).
 - Secret-free local JSONL audit events with JSON/CSV export ([#12](https://github.com/mwbreur/apsis/pull/12)).
-- GitHub App device-flow sign-in with keyring-backed refresh tokens and hardened
-  session handling ([#13](https://github.com/mwbreur/apsis/pull/13)).
 
 These changes are merged on `main` and will ship in the next release. The current
 automated desktop release target remains Windows NSIS and is unsigned until signing
