@@ -227,6 +227,52 @@ export class AppState {
   checkRepoElapsed = $state(0);
   repoLimit = $state('20');
     // Audit history — every review action is recorded immutably
+    
+
+    // Policy profiles and drift detection — enterprise governance
+    policyProfiles = $state<PolicyProfileDto[]>([]);
+    activeProfile = $state<string | null>(null);
+    driftDetected = $state<DriftReportDto | null>(null);
+    driftLoading = $state(false);
+    driftError = $state<string | null>(null);
+
+    type PolicyProfileDto = {
+      id: string;
+      name: string;
+      description: string;
+      enabled: boolean;
+      conditions: PolicyConditionDto[];
+      actions: PolicyActionDto[];
+      createdAt: number;
+      updatedAt: number;
+      creator: string;
+    };
+
+    type PolicyConditionDto = {
+      type: 'check-state' | 'file-count' | 'code-owners' | 'custom';
+      operator: 'eq' | 'neq' | 'gt' | 'lt' | 'gte' | 'lte';
+      value: string | number;
+      field: string;
+    };
+
+    type PolicyActionDto = {
+      type: 'notify' | 'block' | 'approve' | 'comment';
+      message: string;
+    };
+
+    type DriftReportDto = {
+      profileId: string;
+      repo: string;
+      violations: ViolationDto[];
+      summary: string;
+    };
+
+    type ViolationDto = {
+      rule: string;
+      current: string | number;
+      expected: string | number;
+      severity: 'low' | 'medium' | 'high';
+    };
     reviewHistory = $state<ReviewActionDto[]>([]);
     historyIndex = $state(0);
 
