@@ -255,8 +255,72 @@
       {/if}
     </div>
   </header>
-  
-  {if app.error}
+
+    <!-- Navigation sidebar -->
+    <aside class="nav-sidebar">
+      <div class="nav-header">
+        <h2>Apsis Console</h2>
+        <span class="nav-subtitle">v0.0.8</span>
+      </div>
+      <nav>
+        <ul class="nav-list">
+          {#each navItems as item (item.id)}
+            <li class="nav-item {navSelected === item.id ? 'active' : ''}">
+              <a
+                class="nav-link"
+                onclick={() => { navSelected = item.id; if (item.id === 'overview') loadOverview(); } }
+              >{item.label}</a>
+            </li>
+          {/each}
+        </ul>
+      </nav>
+      {#if navItems.length > 0}
+        <div class="nav-footer" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted);">
+          <span>Ready • {app.account?.login ?? 'not signed in'}</span>
+        </div>
+      {/if}
+    </aside>
+
+
+  {#if navSelected === 'overview' && app.account}
+    <div class="overview-dashboard">
+      <div class="overview-grid">
+        <div class="overview-card review-volume">
+          <h3>Review Volume</h3>
+          <div class="stats">{app.overview.reviewVolume.total} total</div>
+          <div class="stats">{app.overview.reviewVolume.passing} passing</div>
+          <div class="stats">{app.overview.reviewVolume.failing} failing</div>
+          <div class="stats">{app.overview.reviewVolume.pending} pending</div>
+        </div>
+        {#if app.overview.repositoriesNeeding attention > 0}
+          <div class="overview-card repos-needing-attention">
+            <h3>Repositories Needing Attention</h3>
+            <span>{app.overview.repositoriesNeeding attention}</span>
+          </div>
+        {/if}
+        {#if app.overview.recentReviewActivity.length > 0}
+          <div class="overview-card recent-activity">
+            <h3>Recent Review Activity</h3>
+            <div class="activity-list">
+              {#each app.overview.recentReviewActivity as pr (pr.number)}
+                <div class="activity-item">
+                  <span class="pr-number">#{pr.number}</span>
+                  <span class="pr-title">{pr.title.substring(0, 40)}${pr.title.length > 40 ? '…' : ''}</span>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+        {#if app.overview.emptyState}
+          <div class="overview-card empty-state">
+            <span>No review activity</span>
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+    {if app.error}
     <div class="banner error">
       <span>{app.error}</span>
       <button onclick={() => void app.init()}>Retry</button>
