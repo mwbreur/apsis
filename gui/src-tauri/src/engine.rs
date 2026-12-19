@@ -1223,8 +1223,8 @@ mod tests {
                 repo: "o/r".into(),
                 number: 2,
                 workspace: None,
-                engine: script.to_string_lossy().into(),
-                engine_args: vec![],
+                engine: "/bin/sh".into(),
+                engine_args: vec![script.to_string_lossy().into()],
                 llm: LlmSettings {
                     base_url: "http://localhost:8000/v1".into(),
                     provider: "hermes".into(),
@@ -1311,8 +1311,10 @@ mod tests {
         );
         assert!(
             out.stderr.contains("err-2999"),
-            "stderr tail missing: len={} tail={:?}",
+            "stderr tail missing: len={} err_count={} head={:?} tail={:?}",
             out.stderr.len(),
+            out.stderr.matches("err-").count(),
+            &out.stderr[..out.stderr.len().min(200)],
             &out.stderr[out.stderr.len().saturating_sub(500)..]
         );
         assert!(
