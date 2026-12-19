@@ -226,8 +226,48 @@ export class AppState {
   checkRepoStatus = $state('Idle');
   checkRepoElapsed = $state(0);
   repoLimit = $state('20');
+    busy = $state(false);
+    error = $state<string | null>(null);
+    demo = $state(false);
+    private repoRequests = new LatestRequest<PrDto[]>();
+    private detailRequests = new LatestRequest<PrDetailDto>();
+
+    // Navigation state — persistent sidebar destinations
+    navSelected = $state<'overview' | 'repos' | 'prs' | 'review' | 'policies' | 'settings'>('overview');
+
+    // Overview dashboard state
+    overview = $state<{
+      reviewVolume: { total: number; passing: number; failing: number; pending: number };
+      repositoriesNeedingAttention: number;
+      recentReviewActivity: PrDto[];
+      emptyState: boolean;
+    }>({
+      reviewVolume: { total: 0, passing: 0, failing: 0, pending: 0 },
+      repositoriesNeedingAttention: 0,
+      recentReviewActivity: [],
+      emptyState: false,
+    });
+
     // Audit history — every review action is recorded immutably
-    
+    reviewHistory = $state<ReviewActionDto[]>([]);
+    historyIndex = $state(0);
+
+    // Inline type definitions for audit types
+    type ReviewActionDto = {
+      id: string;
+      timestamp: number;
+      action: 'review' | 'approve' | 'comment' | 'request-change' | 'status-update';
+      prNumber: number;
+      repo: string;
+      user: string;
+      details: string;
+    };
+
+    type ReviewFilter = 'all' | 'mine' | 'by-repo' | 'by-action';
+    reviewFilter = $state<'all' | 'mine' | 'by-repo' | 'by-action'>('all');
+    reviewSearch = $state('');
+    historyLoading = $state(false);
+    historyError = $state<string | null>(null);
 
     // Policy profiles and drift detection — enterprise governance
     policyProfiles = $state<PolicyProfileDto[]>([]);
@@ -272,41 +312,6 @@ export class AppState {
       current: string | number;
       expected: string | number;
       severity: 'low' | 'medium' | 'high';
-    };
-    reviewHistory = $state<ReviewActionDto[]>([]);
-    historyIndex = $state(0);
-
-    // Inline type definitions for audit types
-    type ReviewActionDto = {
-      id: string;
-      timestamp: number;
-      action: 'review' | 'approve' | 'comment' | 'request-change' | 'status-update';
-      prNumber: number;
-      repo: string;
-      user: string;
-      details: string;
-    };
-
-    type ReviewFilter = 'all' | 'mine' | 'by-repo' | 'by-action';
-    reviewFilter = $state<'all' | 'mine' | 'by-repo' | 'by-action'>('all');
-    reviewSearch = $state('');
-    historyLoading = $state(false);
-    historyError = $state<string | null>(null);
-  busy = $state(false);
-    error = $state<string | null>(null);
-    demo = $state(false);
-    private repoRequests = new LatestRequest<PrDto[]>();
-    private detailRequests = new LatestRequest<PrDetailDto>();
-    
-    // Navigation state — persistent sidebar destinations
-    navSelected = $state<'overview' | 'repos' | 'prs' | 'review' | 'policies' | 'settings'>('overview');
-    
-    // Overview dashboard state
-    overview = $state{
-      reviewVolume: { total: 0, passing: 0, failing: 0, pending: 0 };
-      repositoriesNeeding attention: number;
-      recentReviewActivity: PrDto[];
-      emptyState: boolean;
     };
 
   get filteredRepos(): RepoDto[] {
