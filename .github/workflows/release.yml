@@ -175,8 +175,7 @@ jobs:
             ### Downloads
 
             * **Linux (AppImage)**: `apsis-*-linux-x86_64.appimage` — `sha256sum -c SHA256SUMS.txt`
-            * **macOS (DragNDrop)**: `Apsis Console.app` — `sha256sum -c SHA256SUMS.txt`
-            * **Windows (NSIS installer)**: `Apsis Setup.exe` — `certutil -hashfile Apsis Setup.exe SHA256`
+            * **Windows (NSIS installer)**: `Apsis Setup.exe` — `certutil -hashfile "Apsis Setup.exe" SHA256`
 
             ### Verification
 
