@@ -38,10 +38,10 @@ jobs:
         shell: bash
         run: |
           pushd gui/src-tauri/target/release/bundle/dmg
-          sha256sum * > SHA256SUMS.txt
+          sha256sum *.dmg > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
         with:
           name: apsis-macos-dmg
-          path: gui/src-tauri/target/release/bundle/dmg/*
+          path: gui/src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
