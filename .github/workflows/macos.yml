@@ -32,16 +32,16 @@ jobs:
         run: npm ci
       - name: Build macOS DragNDrop
         working-directory: gui
-        run: npm run tauri -- build --bundles dragndrop
+        run: npm run tauri -- build --bundles dmg
       - name: Generate SHA256 checksums
         working-directory: gui
         shell: bash
         run: |
-          pushd gui/src-tauri/target/release/bundle/dragndrop
+          pushd gui/src-tauri/target/release/bundle/dmg
           sha256sum * > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
         with:
-          name: apsis-macos-dragndrop
-          path: gui/src-tauri/target/release/bundle/dragndrop/*
+          name: apsis-macos-dmg
+          path: gui/src-tauri/target/release/bundle/dmg/*
           if-no-files-found: error
