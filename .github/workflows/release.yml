@@ -174,7 +174,7 @@ jobs:
       - name: Attest Linux AppImage and SBOM provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-output/*-*-appimage
+          subject-path: release-output/*-*-linux-*.appimage
           release-file: release-output/apsis-source-sbom.spdx.json
       - name: Attest macOS DragNDrop and SBOM provenance
         uses: actions/attest-build-provenance@v2
