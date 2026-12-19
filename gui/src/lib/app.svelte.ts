@@ -231,6 +231,17 @@ export class AppState {
     demo = $state(false);
     private repoRequests = new LatestRequest<PrDto[]>();
     private detailRequests = new LatestRequest<PrDetailDto>();
+    
+    // Navigation state — persistent sidebar destinations
+    navSelected = $state<'overview' | 'repos' | 'prs' | 'review' | 'policies' | 'settings'>('overview');
+    
+    // Overview dashboard state
+    overview = $state{
+      reviewVolume: { total: 0, passing: 0, failing: 0, pending: 0 };
+      repositoriesNeeding attention: number;
+      recentReviewActivity: PrDto[];
+      emptyState: boolean;
+    };
 
   get filteredRepos(): RepoDto[] {
     const q = this.repoQuery.trim().toLowerCase();
