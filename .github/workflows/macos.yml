@@ -1,0 +1,47 @@
+name: macOS Build
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+    workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build macOS DragNDrop
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install locked frontend dependencies
+        working-directory: gui
+        run: npm ci
+      - name: Build macOS DragNDrop
+        working-directory: gui
+        run: npm run tauri -- build --bundles dragtol
+      - name: Generate SHA256 checksums
+        working-directory: gui
+        shell: bash
+        run: |
+          pushd gui/src-tauri/target/release/bundle/dragtol
+          sha256sum * > SHA256SUMS.txt
+          popd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apsis-macos-dragtol
+          path: gui/src-tauri/target/release/bundle/dragtol/*
+          if-no-files-found: error
