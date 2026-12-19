@@ -3,7 +3,7 @@ on:
   push:
     tags:
       - "v*.*.*"
-    workflow_dispatch:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           pushd src-tauri/target/release/bundle/dmg
-          sha256sum *.dmg > SHA256SUMS.txt
+          shasum -a 256 *.dmg > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
         with:
