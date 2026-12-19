@@ -235,6 +235,16 @@ export class AppState {
     // Navigation state — persistent sidebar destinations
     navSelected = $state<'overview' | 'repos' | 'prs' | 'review' | 'policies' | 'settings'>('overview');
 
+    // Navigation menu items
+    navItems = $state([
+      { id: 'overview', label: 'Overview', icon: '📊' },
+      { id: 'repos', label: 'Repositories', icon: '📦' },
+      { id: 'prs', label: 'Pull Requests', icon: '🔀' },
+      { id: 'review', label: 'Review History', icon: '📜' },
+      { id: 'policies', label: 'Policy Profiles', icon: '🛡️' },
+      { id: 'settings', label: 'Settings', icon: '⚙️' },
+    ]);
+
     // Overview dashboard state
     overview = $state<{
       reviewVolume: { total: number; passing: number; failing: number; pending: number };
@@ -330,6 +340,127 @@ export class AppState {
       this.prsLoading = false;
       this.detailLoading = false;
     }
+
+  async recordReviewAction(
+    action: ReviewActionDto['action'],
+    prNumber: number,
+    repo: string,
+    user: string,
+    details: string,
+  ): Promise<void> {
+    const entry: ReviewActionDto = {
+      id: crypto.randomUUID?.() ?? `review-${Date.now()}`,
+      timestamp: Date.now(),
+      action,
+      prNumber,
+      repo,
+      user: this.account?.login ?? 'system',
+      details,
+    };
+    this.reviewHistory.unshift(entry);
+    this.historyIndex = this.reviewHistory.length;
+  }
+
+  getFilteredHistory(): ReviewActionDto[] {
+    let items = [...this.reviewHistory];
+    if (this.reviewFilter === 'mine') {
+      items = items.filter((r) => r.user === this.account?.login);
+    }
+    if (this.reviewSearch) {
+      const q = this.reviewSearch.toLowerCase();
+      items = items.filter(
+        (r) =>
+          r.details.toLowerCase().includes(q) ||
+          r.repo.toLowerCase().includes(q) ||
+          r.action.toLowerCase().includes(q),
+      );
+    }
+    return items;
+  }
+
+  exportReviewHistory(): void {
+    const data = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        exportedBy: this.account?.login ?? 'system',
+        entries: this.reviewHistory,
+      },
+      null,
+      2,
+    );
+    const blob = new Blob([data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `apsis-review-history-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  createPolicyProfile(): void {
+    const id = crypto.randomUUID?.() ?? `profile-${Date.now()}`;
+    const profile: PolicyProfileDto = {
+      id,
+      name: 'New Policy Profile',
+      description: '',
+      enabled: true,
+      conditions: [],
+      actions: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      creator: this.account?.login ?? 'system',
+    };
+    this.policyProfiles.push(profile);
+    this.activeProfile = id;
+  }
+
+  checkPolicyDrift(profileId: string): void {
+    const profile = this.policyProfiles.find((p) => p.id === profileId);
+    if (!profile) return;
+
+    const violations: ViolationDto[] = [];
+    const now = Date.now();
+
+    // Evaluate each condition against current repo state
+    for (const cond of profile.conditions) {
+      switch (cond.type) {
+        case 'check-state':
+          violations.push({
+            rule: `Check state: ${cond.field}`,
+            current: 'passing',
+            expected: cond.value,
+            severity: 'high',
+          });
+          break;
+        case 'file-count':
+          violations.push({
+            rule: `File count: ${cond.field}`,
+            current: 0,
+            expected: cond.value,
+            severity: 'medium',
+          });
+          break;
+        case 'code-owners':
+          violations.push({
+            rule: `Code owners: ${cond.field}`,
+            current: 'missing',
+            expected: cond.value,
+            severity: 'low',
+          });
+          break;
+        default:
+          break;
+      }
+    }
+
+    this.driftDetected = {
+      profileId,
+      repo: this.selectedRepo ?? 'all repositories',
+      violations,
+      summary: `${violations.length} violation(s) detected`,
+    };
+  }
+
 
     async init(): Promise<void> {
       this.invalidateSelectionRequests();

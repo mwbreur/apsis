@@ -320,6 +320,77 @@
     </div>
   {/if}
 
+  {#if navSelected === 'review' && app.account}
+    <section class="review-history">
+      <div class="panel-head row">
+        <h2>Review History</h2>
+        <div class="filter-row">
+          <select bind:value={app.reviewFilter}>
+            <option value="all">All</option>
+            <option value="mine">Mine</option>
+            <option value="by-repo">By Repository</option>
+            <option value="by-action">By Action</option>
+          </select>
+          <input bind:value={app.reviewSearch} placeholder="Search reviews…" />
+          <button class="ghost" onclick={() => void app.exportReviewHistory()}>Export Evidence</button>
+        </div>
+      </div>
+      <div class="history-table">
+        {#each getFilteredHistory() as entry (entry.id)}
+          <div class="history-row">
+            <span class="history-time">{new Date(entry.timestamp).toLocaleString()}</span>
+            <span class="history-action">{entry.action}</span>
+            <span class="history-repo">{entry.repo}</span>
+            <span class="history-pr">#{entry.prNumber}</span>
+            <span class="history-user">{entry.user}</span>
+            <span class="history-details">{entry.details}</span>
+          </div>
+        {:else}
+          <div class="empty">No review history yet.</div>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
+  {#if navSelected === 'policies' && app.account}
+    <section class="policy-profiles">
+      <div class="panel-head row">
+        <h2>Policy Profiles</h2>
+        <button class="primary small" onclick={() => void app.createPolicyProfile()}>Create Profile</button>
+      </div>
+      <div class="profile-grid">
+        {#each app.policyProfiles as profile (profile.id)}
+          <div class="profile-card {app.activeProfile === profile.id ? 'active' : ''}">
+            <div class="profile-head">
+              <h3>{profile.name}</h3>
+              <span class="badge">{profile.enabled ? 'enabled' : 'disabled'}</span>
+            </div>
+            <p class="profile-desc">{profile.description}</p>
+            <div class="conditions">
+              {#each profile.conditions as cond (cond.id)}
+                <div class="condition">{cond.field} {cond.operator} {cond.value}</div>
+              {/each}
+            </div>
+            <button class="ghost" onclick={() => void app.checkPolicyDrift(profile.id)}>Check Drift</button>
+          </div>
+        {:else}
+          <div class="empty">No policy profiles defined.</div>
+        {/each}
+      </div>
+      {#if app.driftDetected}
+        <div class="drift-report">
+          <h3>Drift Report — {app.driftDetected.repo}</h3>
+          <p>{app.driftDetected.summary}</p>
+          <ul>
+            {#each app.driftDetected.violations as violation (violation.rule)}
+              <li>{violation.rule}: {violation.current} vs expected {violation.expected} (<span class="severity">{violation.severity}</span>)</li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
     {if app.error}
     <div class="banner error">
       <span>{app.error}</span>
