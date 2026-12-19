@@ -47,18 +47,24 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libsecret-1-dev libfuse2
       - name: Build Linux AppImage
         working-directory: gui
-        run: npm run tauri -- build --bundles appimage
+        run: npm run tauri -- build
       - name: Generate SHA256 checksums
         working-directory: gui
         shell: bash
         run: |
-          BUNDLE_DIR="src-tauri/target/release/bundle/appimage"
-          if [ ! -d "$BUNDLE_DIR" ] || [ -z "$(ls -A "$BUNDLE_DIR")" ]; then
-            echo "::error::No files found in $BUNDLE_DIR"
-            find src-tauri/target/release/bundle -maxdepth 4 -type f 2>/dev/null || true
+          BUNDLE_DIR="src-tauri/target/release/bundle"
+          if [ ! -d "$BUNDLE_DIR" ]; then
+            echo "::error::No bundle directory found at $BUNDLE_DIR"
+            find gui/src-tauri/target/release -maxdepth 5 -type d 2>/dev/null || true
             exit 1
           fi
-          pushd "$BUNDLE_DIR"
+          APPIMAGE_DIR=$(find "$BUNDLE_DIR" -maxdepth 2 -name "appimage" -type d 2>/dev/null | head -1)
+          if [ -z "$APPIMAGE_DIR" ] || [ ! -d "$APPIMAGE_DIR" ]; then
+            echo "::error::No appimage directory found in $BUNDLE_DIR"
+            find "$BUNDLE_DIR" -maxdepth 4 -type f 2>/dev/null || true
+            exit 1
+          fi
+          pushd "$APPIMAGE_DIR"
           sha256sum * > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
