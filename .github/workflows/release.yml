@@ -77,18 +77,18 @@ jobs:
         run: npm ci
       - name: Build macOS DragNDrop
         working-directory: gui
-        run: npm run tauri -- build --bundles dragtol
+        run: npm run tauri -- build --bundles dragndrop
       - name: Generate SHA256 checksums
         working-directory: gui
         shell: bash
         run: |
-          pushd gui/src-tauri/target/release/bundle/dragtol
+          pushd gui/src-tauri/target/release/bundle/dragndrop
           sha256sum * > SHA256SUMS.txt
           popd
       - uses: actions/upload-artifact@v4
         with:
-          name: apsis-macos-dragtol
-          path: gui/src-tauri/target/release/bundle/dragtol/*
+          name: apsis-macos-dragndrop
+          path: gui/src-tauri/target/release/bundle/dragndrop/*
           if-no-files-found: error
 
   build-windows:
@@ -144,7 +144,7 @@ jobs:
           path: release-output
       - uses: actions/download-artifact@v4
         with:
-          name: apsis-macos-dragtol
+          name: apsis-macos-dragndrop
           path: release-output
       - uses: actions/download-artifact@v4
         with:
@@ -165,7 +165,7 @@ jobs:
       - name: Attest macOS DragNDrop and SBOM provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-output/*-*-dragtol
+          subject-path: release-output/*-*-dragndrop
           release-file: release-output/apsis-source-sbom.spdx.json
       - name: Attest Windows NSIS and SBOM provenance
         uses: actions/attest-build-provenance@v2

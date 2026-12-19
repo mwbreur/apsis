@@ -27,11 +27,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": {
-      "linux": ["appimage"],
-      "macos": ["dragtol"],
-      "windows": ["nsis"]
-    },
+    "targets": ["appimage", "dragndrop", "nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
