@@ -1283,7 +1283,7 @@ mod tests {
         let mut command = tokio::process::Command::new("sh");
         command.args([
             "-c",
-            "i=0; while [ $i -lt 3000 ]; do echo \"out-$i\"; i=$((i+1)); done; i=0; while [ $i -lt 3000 ]; do echo \"err-$i\" >&2; i=$((i+1)); done",
+            "seq 1 3000 | sed 's/^/out-/'; seq 1 3000 | sed 's/^/err-/' >&2",
         ]);
         command.stdout(std::process::Stdio::piped());
         command.stderr(std::process::Stdio::piped());
@@ -1305,17 +1305,17 @@ mod tests {
         assert!(out.stdout.starts_with("out-0"), "stdout head missing");
         assert!(
             out.stdout.contains("out-2999"),
-            "stdout tail missing: len={} tail={:?}",
+            "stdout tail missing: len={} count={} tail={:?}",
             out.stdout.len(),
-            &out.stdout[out.stdout.len().saturating_sub(500)..]
+            out.stdout.matches("out-").count(),
+            &out.stdout[out.stdout.len().saturating_sub(200)..]
         );
         assert!(
             out.stderr.contains("err-2999"),
-            "stderr tail missing: len={} err_count={} head={:?} tail={:?}",
+            "stderr tail missing: len={} count={} tail={:?}",
             out.stderr.len(),
             out.stderr.matches("err-").count(),
-            &out.stderr[..out.stderr.len().min(200)],
-            &out.stderr[out.stderr.len().saturating_sub(500)..]
+            &out.stderr[out.stderr.len().saturating_sub(200)..]
         );
         assert!(
             out.stdout.len() < 8_192,
