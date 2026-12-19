@@ -30,7 +30,12 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => { if (app.settingsOpen && event.key === 'Escape') app.closeSettings(); }} />
+<svelte:window
+      onkeydown={(event) => {
+        if (event.key === 'Escape' && app.settingsOpen) app.closeSettings();
+        if (event.key === 'Escape' && app.selectedNumber) app.closeDetail();
+      }}
+    />
 
 <svelte:head><title>Apsis Console</title></svelte:head>
 
@@ -1199,6 +1204,18 @@
     border-color: var(--accent);
   }
 
+  .ghost:focus-visible,
+  .repo:focus-visible,
+  .pr:focus-visible,
+  .search:focus-visible,
+  .field input:focus-visible,
+  .field select:focus-visible,
+  .icon-button:focus-visible,
+  .settings-backdrop:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   .ghost.small {
     padding: 4px 8px;
     font-size: 11px;
@@ -1584,6 +1601,35 @@
 
     .detail {
       display: none;
+    }
+  }
+
+  @media (max-width: 960px) {
+    .workspace {
+      grid-template-columns: 240px minmax(0, 1fr);
+    }
+    .workspace.with-detail {
+      grid-template-columns: 240px minmax(0, 1fr);
+    }
+    .detail {
+      display: none;
+    }
+    .repos .repo-desc {
+      display: none;
+    }
+  }
+
+  @media (max-width: 800px) {
+    .workspace {
+      grid-template-columns: 1fr;
+    }
+
+    .repos {
+      display: none;
+    }
+
+    .prs {
+      border-right: none;
     }
   }
 
