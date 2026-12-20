@@ -1,0 +1,73 @@
+{
+  "id": "cross-file-contract-envelope-mismatch",
+  "category": "cross-file-contract",
+  "summary": "The server now wraps payloads in a 'data' envelope but the client still reads the old shape.",
+  "pr": {
+    "number": 111,
+    "title": "Wrap API responses in envelope",
+    "body": "Wraps endpoint payloads in a data envelope for versioning.",
+    "user": {
+      "login": "synthetic-contributor"
+    },
+    "author_association": "CONTRIBUTOR",
+    "head": {
+      "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "ref": "feature/synthetic",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000",
+      "ref": "main",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "draft": false,
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "maintainer_can_modify": true,
+    "additions": 5,
+    "deletions": 1,
+    "changed_files": 2,
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "labels": []
+  },
+  "files": [
+    {
+      "filename": "src/client.py",
+      "status": "modified",
+      "additions": 3,
+      "deletions": 1,
+      "patch": "@@ -3,2 +3,4 @@\n def fetch_user(uid):\n-    return api.get(url)\n+    resp = api.get(f\"/users/{uid}\")\n+    envelope = resp.json()\n+    return envelope[\"user\"]"
+    },
+    {
+      "filename": "src/server.py",
+      "status": "modified",
+      "additions": 2,
+      "deletions": 0,
+      "patch": "@@ -10,1 +10,3 @@\n def user_endpoint(uid):\n+    user = load_user(uid)\n+    return {\"data\": {\"user\": user}}"
+    }
+  ],
+  "llm_response": {
+    "findings": [
+      {
+        "path": "src/client.py",
+        "line": 6,
+        "kind": "bug",
+        "title": "Server now returns {'data': {...}}; client must unwrap the envelope first",
+        "confidence": 0.9
+      }
+    ]
+  },
+  "expected_findings": [
+    {
+      "check": "llm_review",
+      "path": "src/client.py",
+      "line": 6,
+      "severity": "advisory"
+    }
+  ]
+}

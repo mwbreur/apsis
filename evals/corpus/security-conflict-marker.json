@@ -1,0 +1,55 @@
+{
+  "id": "security-conflict-marker",
+  "category": "security",
+  "summary": "An unresolved merge-conflict marker is committed; the debris check must flag it.",
+  "pr": {
+    "number": 102,
+    "title": "Render totals",
+    "body": "Renders the daily totals block and resolves a rebase leftover.",
+    "user": {
+      "login": "synthetic-contributor"
+    },
+    "author_association": "CONTRIBUTOR",
+    "head": {
+      "sha": "2222222222222222222222222222222222222222",
+      "ref": "feature/synthetic",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000",
+      "ref": "main",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "draft": false,
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "maintainer_can_modify": true,
+    "additions": 3,
+    "deletions": 0,
+    "changed_files": 1,
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "labels": []
+  },
+  "files": [
+    {
+      "filename": "src/render.py",
+      "status": "modified",
+      "additions": 3,
+      "deletions": 0,
+      "patch": "@@ -5,1 +5,4 @@\n def render():\n+    total = sum(values)\n+<<<<<<< HEAD\n+    return total"
+    }
+  ],
+  "expected_findings": [
+    {
+      "check": "debris",
+      "path": "src/render.py",
+      "line": 7,
+      "severity": "blocking"
+    }
+  ]
+}

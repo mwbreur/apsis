@@ -1,0 +1,66 @@
+{
+  "id": "error-handling-swallowed-exception",
+  "category": "error-handling",
+  "summary": "A bare `except Exception: pass` hides every failure; the model-style finding must survive validation.",
+  "pr": {
+    "number": 107,
+    "title": "Tolerate bad payloads",
+    "body": "Parses webhook payloads and tolerates malformed input.",
+    "user": {
+      "login": "synthetic-contributor"
+    },
+    "author_association": "CONTRIBUTOR",
+    "head": {
+      "sha": "7777777777777777777777777777777777777777",
+      "ref": "feature/synthetic",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000",
+      "ref": "main",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "draft": false,
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "maintainer_can_modify": true,
+    "additions": 5,
+    "deletions": 0,
+    "changed_files": 1,
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "labels": []
+  },
+  "files": [
+    {
+      "filename": "src/parse.py",
+      "status": "modified",
+      "additions": 5,
+      "deletions": 0,
+      "patch": "@@ -8,1 +8,6 @@\n def parse(payload):\n+    try:\n+        return json.loads(payload)\n+    except Exception:\n+        pass\n+    return None"
+    }
+  ],
+  "llm_response": {
+    "findings": [
+      {
+        "path": "src/parse.py",
+        "line": 11,
+        "kind": "issue",
+        "title": "Bare except swallows every error including bugs; narrow it",
+        "confidence": 0.9
+      }
+    ]
+  },
+  "expected_findings": [
+    {
+      "check": "llm_review",
+      "path": "src/parse.py",
+      "line": 11,
+      "severity": "advisory"
+    }
+  ]
+}

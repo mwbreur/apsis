@@ -126,7 +126,8 @@ def _record_audit(path: str | None, gh: GitHub, results: list[dict]) -> None:
             head_sha = pr.head_sha
         except Exception:
             head_sha = None
-        append_event(path, make_event(repo, number, head_sha, result, __version__, run_id))
+        append_event(path, make_event(repo, number, head_sha, result, __version__, run_id,
+                                     policy=result.get("policy")))
 
 
 def cmd_review(args, gh: GitHub) -> int:
@@ -135,7 +136,31 @@ def cmd_review(args, gh: GitHub) -> int:
                     analyze_fn=_local_analyzer(gh, args.workspace, not args.no_lint))
     _record_audit(args.audit_log, gh, [res])
     _print_result(res, verbose=args.dry_run or args.verbose)
+    _write_exports(args, gh, res)
     return 1 if res.get("error") else 0
+
+
+def _write_exports(args, gh: GitHub, res: dict) -> None:
+    """Write the --json-out / --sarif-out artifacts from this review's findings (issue #51)."""
+    json_out = getattr(args, "json_out", None)
+    sarif_out = getattr(args, "sarif_out", None)
+    if not json_out and not sarif_out:
+        return
+    from .export import RunMeta, findings_to_json, sarif_from_findings, write_json_file
+
+    head_sha = None
+    try:
+        head_sha = gh.get_pr(args.repo, args.number, with_files=False).head_sha
+    except Exception as exc:
+        log.warning("could not fetch the PR head SHA for export: %s", exc)
+    meta = RunMeta(repo=args.repo, number=args.number, head_sha=head_sha)
+    findings = res.get("findings") or []
+    if json_out:
+        write_json_file(json_out, findings_to_json(findings, meta))
+        print(f"wrote {json_out}")
+    if sarif_out:
+        write_json_file(sarif_out, sarif_from_findings(findings, meta))
+        print(f"wrote {sarif_out}")
 
 
 def cmd_sweep(args, gh: GitHub) -> int:
@@ -298,6 +323,9 @@ def cmd_config(args, gh: GitHub | None) -> int:
 
 
 def cmd_policy_resolve(args, gh) -> int:
+    if getattr(args, "source", None):
+        return _policy_source_resolve(args, gh)
+
     def read(path):
         if not path:
             return None
@@ -305,6 +333,36 @@ def cmd_policy_resolve(args, gh) -> int:
             return fh.read()
 
     result = resolve_profiles(read(args.organization), read(args.team), read(args.repository))
+    rendered = json.dumps(result, indent=2, sort_keys=True) if args.json else yaml.safe_dump(result, sort_keys=False)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(rendered)
+    else:
+        print(rendered)
+    return 0
+
+
+def _policy_source_resolve(args, gh) -> int:
+    """Resolve trusted policy sources pinned to immutable revisions (issue #53)."""
+    from .policy_source import PolicyCache, PolicySourceError, load_trusted_profiles, parse_source_spec
+
+    try:
+        specs = [parse_source_spec(spec) for spec in args.source]
+    except ValueError as exc:
+        log.error("%s", exc)
+        return 2
+    if gh is None:
+        try:
+            gh = GitHub(token=None, api_url=None, dry_run=False, checks_token=apsis_env("CHECKS_TOKEN"))
+        except ConfigurationError as exc:
+            log.error("%s", exc)
+            return 2
+    cache_dir = os.environ.get("PRBOT_POLICY_CACHE") or os.path.expanduser("~/.cache/apsis/policy")
+    try:
+        result = load_trusted_profiles(gh, specs, PolicyCache(cache_dir))
+    except PolicySourceError as exc:
+        log.error("trusted policy unavailable: %s", exc)
+        return 2
     rendered = json.dumps(result, indent=2, sort_keys=True) if args.json else yaml.safe_dump(result, sort_keys=False)
     if args.output:
         with open(args.output, "w", encoding="utf-8") as fh:
@@ -393,6 +451,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--fix", action="store_true", help="try to commit automatic fixes")
     r.add_argument("--no-lint", action="store_true", help="do not run the repo's linters locally")
     r.add_argument("--audit-log", help="append secret-free review metadata to a local JSONL file")
+    r.add_argument("--json-out", metavar="PATH", help="write versioned findings JSON to this file")
+    r.add_argument("--sarif-out", metavar="PATH", help="write SARIF 2.1.0 findings to this file")
 
     s = sub.add_parser("sweep", help="review all open PRs")
     s.add_argument("repo")
@@ -414,11 +474,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("event", help="GitHub Actions entry point")
 
     policy = sub.add_parser("policy-resolve", help="resolve trusted organization/team/repository policy profiles")
-    policy.add_argument("--organization", required=True, help="trusted organization profile YAML")
+    policy.add_argument("--organization", help="trusted organization profile YAML (local file)")
     policy.add_argument("--team", help="optional trusted team profile YAML")
     policy.add_argument("--repository", help="repository profile YAML")
     policy.add_argument("--output", help="write resolved policy to a file")
     policy.add_argument("--json", action="store_true", help="emit JSON instead of YAML")
+    policy.add_argument(
+        "--source", action="append", metavar="SPEC",
+        help=("fetch a trusted source: label=owner/repo:path[@ref][#pinned_sha] "
+              "(repeatable; label is organization, team or repository)"),
+    )
 
     sub.add_parser("pins", help="print pip specs for the repo's pinned lint tools (uses --workspace)")
 

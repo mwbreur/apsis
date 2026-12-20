@@ -1,0 +1,53 @@
+{
+  "id": "error-handling-empty-description",
+  "category": "error-handling",
+  "summary": "Body is shorter than the configured minimum; the deterministic description check must fire.",
+  "pr": {
+    "number": 108,
+    "title": "tick fix",
+    "body": "wip fixes",
+    "user": {
+      "login": "synthetic-contributor"
+    },
+    "author_association": "CONTRIBUTOR",
+    "head": {
+      "sha": "8888888888888888888888888888888888888888",
+      "ref": "feature/synthetic",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000",
+      "ref": "main",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "draft": false,
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "maintainer_can_modify": true,
+    "additions": 1,
+    "deletions": 0,
+    "changed_files": 1,
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "labels": []
+  },
+  "files": [
+    {
+      "filename": "src/clock.py",
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "patch": "@@ -3,1 +3,2 @@\n def tick():\n+    return 1"
+    }
+  ],
+  "expected_findings": [
+    {
+      "check": "description",
+      "severity": "advisory"
+    }
+  ]
+}

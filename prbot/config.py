@@ -17,6 +17,13 @@ DEFAULTS: dict[str, Any] = {
     "enabled": True,
     "skip_drafts": True,
     "skip_authors": ["dependabot[bot]", "renovate[bot]"],
+    # Trusted policy distribution (issue #53): administrator-controlled sources whose
+    # exact revision is recorded with every review. Empty = repository-local profiles only.
+    "policy": {
+        "sources": [],  # [{label: organization|team|repository, repo: owner/name, path: ..., ref: ..., pinned_sha: ...}]
+        "cache_dir": None,  # default ~/.cache/apsis/policy for last-known-good fallback
+        "ttl_seconds": 3600,
+    },
     # Paths ignored by every check (generated code, lockfiles, vendored deps).
     "ignore_paths": [
         "**/*.lock",
@@ -140,6 +147,14 @@ DEFAULTS: dict[str, Any] = {
         "json_mode": True,  # send response_format=json_object; auto-disabled if the server rejects it
         "max_reviews_per_run": 20,  # hard budget on deep reviews per invocation
         "use_fallbacks": True,  # server-side refusal fallback for Anthropic
+        # Reliability (#55): global kill switch and per-repository opt-out.
+        "enabled": True,
+        "disabled_repos": [],  # e.g. ["acme/vendor-mirror"] — model review never runs there
+        "max_retries": 2,  # extra attempts for transient failures (timeouts, 429/5xx); auth errors are never retried
+        "retry_base_delay": 0.5,  # seconds; the delay doubles per attempt with jitter
+        "retry_max_delay": 8.0,  # backoff ceiling in seconds
+        "max_requests_per_review": 6,  # per-review request budget, retries and fallbacks included; null = unlimited
+        "max_tokens_per_review": None,  # token cap, counted only when the provider reports usage; null = unlimited
     },
     "comments": {
         "max_inline": 5,
@@ -239,6 +254,45 @@ def parse_config_dict(user: dict[str, Any]) -> Config:
         raise ValueError("status_context must be a nonempty string")
     if set(ci["required"]) & {*ci["ignore"], context}:
         raise ValueError("checks.ci.required cannot include ignored checks or Apsis's own status")
+    llm = cfg["llm"]
+    if not isinstance(llm.get("enabled"), bool):
+        raise ValueError("llm.enabled must be true or false")
+    repos = llm.get("disabled_repos")
+    if not isinstance(repos, list) or any(not isinstance(r, str) or not r.strip() for r in repos):
+        raise ValueError("llm.disabled_repos must be a list of repository names like owner/name")
+    for key in ("max_requests_per_review", "max_tokens_per_review"):
+        value = llm.get(key)
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+            raise ValueError(f"llm.{key} must be a positive integer or null")
+    retries = llm.get("max_retries")
+    if not isinstance(retries, int) or isinstance(retries, bool) or retries < 0:
+        raise ValueError("llm.max_retries must be a non-negative integer")
+    for key in ("retry_base_delay", "retry_max_delay"):
+        value = llm.get(key)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f"llm.{key} must be a positive number of seconds")
+    policy = cfg.get("policy") or {}
+    sources = policy.get("sources")
+    if not isinstance(sources, list):
+        raise ValueError("policy.sources must be a list of trusted sources")
+    for source in sources:
+        if not isinstance(source, dict):
+            raise ValueError("each policy.sources entry must be a mapping with label/repo/path")
+        if source.get("label") not in ("organization", "team", "repository"):
+            raise ValueError("policy.sources label must be organization, team or repository")
+        for key in ("repo", "path"):
+            value = source.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"policy.sources entry needs a nonempty {key}")
+        ref = source.get("ref", "HEAD")
+        if not isinstance(ref, str) or not ref.strip():
+            raise ValueError("policy.sources ref must be a nonempty string")
+        pin = source.get("pinned_sha")
+        if pin is not None and (not isinstance(pin, str) or not pin.strip()):
+            raise ValueError("policy.sources pinned_sha must be a commit SHA string or null")
+    ttl = policy.get("ttl_seconds")
+    if not isinstance(ttl, (int, float)) or isinstance(ttl, bool) or ttl <= 0:
+        raise ValueError("policy.ttl_seconds must be a positive number of seconds")
     return cfg
 
 

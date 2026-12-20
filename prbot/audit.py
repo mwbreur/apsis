@@ -17,13 +17,14 @@ FIELDS = (
 
 
 def make_event(repository: str, pull_request: int, head_sha: str | None,
-               result: dict[str, Any], version: str, run_id: str | None = None) -> dict[str, Any]:
+               result: dict[str, Any], version: str, run_id: str | None = None,
+               policy: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build an allow-listed record; never persist tokens, diffs, prompts or comment bodies."""
     ready = result.get("ready")
     outcome = "error" if result.get("error") else "skipped" if result.get("skipped") else (
         "ready" if ready else "blocked" if result.get("blocking") else "pending"
     )
-    return {
+    event = {
         "event_id": str(uuid4()),
         "run_id": run_id or str(uuid4()),
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -39,6 +40,11 @@ def make_event(repository: str, pull_request: int, head_sha: str | None,
         "error": str(result.get("error"))[:500] if result.get("error") else None,
         "pushed_fixes": bool(result.get("pushed", False)),
     }
+    if policy is not None:
+        # Trusted policy revision that judged this review (issue #53); revisions carry
+        # repo/path/commit SHA/hashes only — never profile content or secrets.
+        event["policy"] = policy
+    return event
 
 
 def append_event(path: str | Path, event: dict[str, Any]) -> None:

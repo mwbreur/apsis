@@ -1,0 +1,66 @@
+{
+  "id": "concurrency-clean-synchronized-update",
+  "category": "concurrency",
+  "summary": "Correctly locked update: no findings expected. A low-confidence model item must be filtered out.",
+  "pr": {
+    "number": 106,
+    "title": "Synchronize metrics counter",
+    "body": "Guards the metrics counter with the existing lock; adds a test.",
+    "user": {
+      "login": "synthetic-contributor"
+    },
+    "author_association": "CONTRIBUTOR",
+    "head": {
+      "sha": "6666666666666666666666666666666666666666",
+      "ref": "feature/synthetic",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000",
+      "ref": "main",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "draft": false,
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "maintainer_can_modify": true,
+    "additions": 10,
+    "deletions": 1,
+    "changed_files": 2,
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "labels": []
+  },
+  "files": [
+    {
+      "filename": "src/metrics.py",
+      "status": "modified",
+      "additions": 4,
+      "deletions": 1,
+      "patch": "@@ -7,2 +7,5 @@\n class Metrics:\n-    count = 0\n+    def bump(self):\n+        with self.lock:\n+            self.count += 1\n+        return self.count"
+    },
+    {
+      "filename": "tests/test_metrics.py",
+      "status": "added",
+      "additions": 6,
+      "deletions": 0,
+      "patch": "@@ -0,0 +1,6 @@\n+def test_bump_is_locked():\n+    m = Metrics()\n+    m.bump()\n+    assert m.count == 1\n+    m.bump()\n+    assert m.count == 2"
+    }
+  ],
+  "llm_response": {
+    "findings": [
+      {
+        "path": "src/metrics.py",
+        "line": 9,
+        "kind": "issue",
+        "title": "Possible race in bump()",
+        "confidence": 0.4
+      }
+    ]
+  },
+  "expected_findings": []
+}

@@ -16,6 +16,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -74,6 +75,45 @@ def _load_cfg(gh, pr, shared: dict, notes: list[str]) -> tuple[Config, bool]:
     if shared.get(err_key):
         notes.append(f"Fix the repository's prereview config: {shared[err_key]}.")
     return shared[key], err_key not in shared
+
+
+def _trusted_policy_block(gh, cfg: Config, notes: list[str]) -> dict[str, Any] | None:
+    """Resolve configured trusted policy sources and record the exact revision used (#53).
+
+    Never falls back to untrusted PR content: an unreachable source is either served
+    from last-known-good cache (flagged stale and noted) or surfaced as an explicit
+    error note, so a review is never silently uncertified.
+    """
+    section = cfg.get("policy") or {}
+    sources = section.get("sources") or []
+    if not sources:
+        return None
+    from .policy_source import PolicyCache, PolicySourceError, PolicySourceSpec, load_trusted_profiles
+
+    specs = [
+        PolicySourceSpec(label=source["label"], repo=source["repo"], path=source["path"],
+                         ref=source.get("ref") or "HEAD", pinned_sha=source.get("pinned_sha"))
+        for source in sources
+    ]
+    cache_dir = section.get("cache_dir") or os.path.expanduser("~/.cache/apsis/policy")
+    try:
+        ttl = float(section.get("ttl_seconds") or 3600)
+    except (TypeError, ValueError):
+        ttl = 3600.0
+    try:
+        loaded = load_trusted_profiles(gh, specs, PolicyCache(cache_dir, ttl_seconds=ttl))
+    except PolicySourceError as exc:
+        notes.append(
+            f"Trusted policy sources could not be verified ({exc}); this review used "
+            "repository-local profiles only and is not certified against trusted policy."
+        )
+        return {"error": str(exc)}
+    for label in loaded["stale_sources"]:
+        notes.append(
+            f"Trusted policy source '{label}' is unreachable; the last-known-good cached "
+            "revision was used (flagged stale)."
+        )
+    return {"revisions": loaded["revisions"], "stale_sources": loaded["stale_sources"]}
 
 
 def _analysis_required(cfg: Config) -> bool:
@@ -147,6 +187,9 @@ def _review_once(gh, repo, number, *, workspace, shared, force, include_drafts, 
 
     notes: list[str] = []
     cfg, cfg_valid = _load_cfg(gh, pr, shared, notes)
+    policy_block = _trusted_policy_block(gh, cfg, notes)
+    if policy_block is not None:
+        result["policy"] = policy_block
     if not cfg.get("enabled", True):
         return {**result, "skipped": "disabled by config"}
     if pr.author in cfg.get("skip_authors", []):
@@ -250,13 +293,18 @@ def _review_once(gh, repo, number, *, workspace, shared, force, include_drafts, 
     llm_fixed: list[Finding] = []
     if (force_fix or cfg["autofix"].get("llm_fix")) and fix_mode != "comment"             and can_push(ctx) and not ctx.gh.dry_run and ctx.workspace:
         provider = llm.make_provider(cfg)
-        if provider is not None and cfg.check_enabled("llm_review") and "llm_review" not in ignored:
+        if (provider is not None and cfg.check_enabled("llm_review") and "llm_review" not in ignored
+                and llm.llm_opt_out(cfg, ctx.pr.repo) is None):
             # The full review runs after fixes; get the model's current findings first so
             # /bot fix can address them in the same commit instead of only posting them.
-            _, preliminary, done = _model_review(ctx, True, state, cfg.check("llm_review"), fresh=False)
+            _, preliminary, done, _fix_status = _model_review(ctx, True, state, cfg.check("llm_review"), fresh=False)
             if done:
                 try:
                     generated = llm.generate_fix(provider, cfg, pr, preliminary, ctx.workspace)
+                except llm.BudgetExceeded as exc:
+                    log.info("LLM fix skipped: %s", exc)
+                    ctx.notes.append(f"Automatic model fix stopped early: {exc}.")
+                    generated = None
                 except Exception:
                     log.exception("LLM fix generation failed; falling back to deterministic fixes")
                     generated = None
@@ -281,12 +329,13 @@ def _review_once(gh, repo, number, *, workspace, shared, force, include_drafts, 
 
     # ---- Tier 1 / Tier 2 model review (budgeted), on the effective result
     triage = None
+    llm_status = "not-run"  # 'not-run' | 'failed' | 'ok'; deterministic checks always ran above
     override = bool(state.get("ready_override"))
     rc = cfg.check("llm_review")
     state["llm_pending"] = False
     if rc.get("enabled") and "llm_review" not in ignored:
         clean = override or not (lint_pending or ctx.pending_checks or any(f.blocking for f in findings))
-        triage, model_findings, done = _model_review(ctx, clean, state, rc, fresh=fresh_model)
+        triage, model_findings, done, llm_status = _model_review(ctx, clean, state, rc, fresh=fresh_model)
         state["llm_pending"] = not done
         model_findings = [f for f in model_findings if f.key not in resolved]
         for f in model_findings:
@@ -360,7 +409,7 @@ def _review_once(gh, repo, number, *, workspace, shared, force, include_drafts, 
         waiting_on.append("maintainer decision")
     return {**result, "blocking": len(blocking), "advisory": len(findings) - len(blocking),
             "inline_posted": posted, "ready": status == "success", "status": status, "waiting_on": waiting_on,
-            "findings": findings,
+            "findings": findings, "llm": llm_status,
             "body": body, "blocking_titles": [f.title for f in blocking]}
 
 
@@ -417,9 +466,17 @@ def _reply(gh, pr, pending) -> None:
         gh.create_comment(pr.repo, pr.number, reply)
 
 
-def _model_review(ctx: Context, clean: bool, state: dict, rc: dict, *, fresh: bool) -> tuple[dict | None, list[Finding], bool]:
-    """Returns (triage, findings, done). done=False means it still has to run for this commit."""
+def _model_review(ctx: Context, clean: bool, state: dict, rc: dict, *, fresh: bool) -> tuple[dict | None, list[Finding], bool, str]:
+    """Returns (triage, findings, done, llm_status). done=False means it still has to run for this
+    commit. llm_status distinguishes 'not-run' (disabled, opted out or no model configured),
+    'failed' (provider errored or the request budget was spent) and 'ok'."""
     pr, cfg, shared = ctx.pr, ctx.cfg, ctx.shared
+    opt_out = llm.llm_opt_out(cfg, pr.repo)
+    if opt_out is not None:
+        reason = ("LLM review is disabled by configuration" if opt_out == "disabled"
+                  else "LLM review is opted out for this repository")
+        ctx.notes.append(f"{reason}; the deterministic checks still ran.")
+        return None, [], True, "not-run"
     severity = rc.get("severity", "advisory")
     inputs = [pr.base_ref, pr.base_sha, pr.title, pr.body, cfg["llm"], rc, llm.TRIAGE_SYSTEM, llm.REVIEW_SYSTEM,
               llm.REVIEW_CACHE_VERSION]
@@ -438,7 +495,7 @@ def _model_review(ctx: Context, clean: bool, state: dict, rc: dict, *, fresh: bo
             if f.key != "llm-description-mismatch":
                 f.severity = BLOCKING if severity == BLOCKING else ADVISORY  # follow the current config
             cached.append(f)
-        return state.get("triage"), cached, True
+        return state.get("triage"), cached, True, "ok"
 
     provider_key = ("provider", _config_hash(cfg))
     if provider_key not in shared:
@@ -447,23 +504,30 @@ def _model_review(ctx: Context, clean: bool, state: dict, rc: dict, *, fresh: bo
     if provider is None:
         if llm.resolve_provider_name(cfg) is not None:
             ctx.notes.append("The configured model provider could not start. Check the endpoint and credentials.")
-            return None, [], False
-        return None, [], True  # no model configured: nothing pending
+            return None, [], False, "failed"
+        return None, [], True, "not-run"  # no model configured: nothing pending
     if rc.get("only_when_clean", True) and not clean:
         ctx.notes.append("The model review runs after the blocking issues are fixed and required checks pass.")
-        return None, [], True  # a new push or a resolved finding re-runs the review anyway
+        return None, [], True, "not-run"  # a new push or a resolved finding re-runs the review anyway
     budget = cfg["llm"].get("max_reviews_per_run", 20)
     if shared.get("llm_reviews", 0) >= budget:
         ctx.notes.append("Model review skipped: this run's review budget is used up; it will run on the next pass.")
-        return None, [], False
+        return None, [], False, "not-run"
     shared["llm_reviews"] = shared.get("llm_reviews", 0) + 1
+    # Per-review request budget: retries and fallback calls consume it too (issue #55).
+    provider.budget = llm.Budget(max_requests=cfg["llm"].get("max_requests_per_review"),
+                                 max_tokens=cfg["llm"].get("max_tokens_per_review"))
     log.info("Requesting %smodel review for PR #%s with %s (%s)", "fresh " if fresh else "",
              pr.number, llm.model_for(cfg, "review_model"), llm.resolve_provider_name(cfg))
     if fresh:
         ctx.notes.append("A fresh model review was requested for this commit.")
 
     out: list[Finding] = []
-    triage = llm.triage(provider, cfg, pr, ctx.files)
+    try:
+        triage = llm.triage(provider, cfg, pr, ctx.files)
+    except llm.BudgetExceeded as exc:
+        ctx.notes.append(f"Model review stopped early: {exc}. The deterministic checks still ran.")
+        return None, [], True, "failed"
     if triage and not triage.get("description_matches_diff", True) and triage.get("mismatch_note"):
         out.append(Finding(check="llm_review", severity=ADVISORY, key="llm-description-mismatch",
                            title="The description may not match the changes",
@@ -478,20 +542,24 @@ def _model_review(ctx: Context, clean: bool, state: dict, rc: dict, *, fresh: bo
     if trivial:
         ctx.notes.append("Low-risk change; skipped the deep model review.")
     else:
-        review, skip_reason = llm.deep_review(provider, cfg, pr, ctx.files, _guidelines(ctx.gh, pr, shared),
-                                              gh=ctx.gh, shared=shared)
+        try:
+            review, skip_reason = llm.deep_review(provider, cfg, pr, ctx.files, _guidelines(ctx.gh, pr, shared),
+                                                 gh=ctx.gh, shared=shared)
+        except llm.BudgetExceeded as exc:
+            ctx.notes.append(f"Model review stopped early: {exc}. The deterministic checks still ran.")
+            return triage, out, True, "failed"  # budget spent: no retry within this run
         if skip_reason:
             ctx.notes.append(f"Deep model review skipped: {skip_reason}.")
         else:
             ctx.notes.append(f"Deep model review found {len(review)} high-confidence issue(s).")
         out.extend(review)
         if skip_reason and "did not return" in skip_reason:
-            return triage, out, False  # transient failure: not cached, retried on the next run
+            return triage, out, False, "failed"  # transient failure: not cached, retried on the next run
     state["llm_sha"] = pr.head_sha
     state["llm_fp"] = model_fp
     state["triage"] = triage
     state["llm_findings"] = [dataclasses.asdict(f) for f in out]
-    return triage, out, True
+    return triage, out, True, "ok"
 
 
 def sweep(gh, repo: str, *, limit: int | None = None, workspace: str | None = None, force: bool = False,

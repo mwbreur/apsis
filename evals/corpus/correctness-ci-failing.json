@@ -1,0 +1,64 @@
+{
+  "id": "correctness-ci-failing",
+  "category": "correctness",
+  "summary": "The unit-tests check-run failed on the head commit; the deterministic ci check must report it.",
+  "pr": {
+    "number": 104,
+    "title": "Greet contributors",
+    "body": "Greets a contributor by name in the CLI banner.",
+    "user": {
+      "login": "synthetic-contributor"
+    },
+    "author_association": "CONTRIBUTOR",
+    "head": {
+      "sha": "4444444444444444444444444444444444444444",
+      "ref": "feature/synthetic",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000",
+      "ref": "main",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "draft": false,
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "maintainer_can_modify": true,
+    "additions": 1,
+    "deletions": 0,
+    "changed_files": 1,
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "labels": []
+  },
+  "files": [
+    {
+      "filename": "src/greet.py",
+      "status": "modified",
+      "additions": 1,
+      "deletions": 0,
+      "patch": "@@ -1,1 +1,2 @@\n def greet(name):\n+    return f\"hello {name}\""
+    }
+  ],
+  "ci": {
+    "check_runs": [
+      {
+        "id": 5001,
+        "name": "unit-tests",
+        "status": "completed",
+        "conclusion": "failure"
+      }
+    ],
+    "statuses": []
+  },
+  "expected_findings": [
+    {
+      "check": "ci",
+      "severity": "blocking"
+    }
+  ]
+}

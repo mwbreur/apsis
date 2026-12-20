@@ -1,0 +1,66 @@
+{
+  "id": "correctness-off-by-one-denominator",
+  "category": "correctness",
+  "summary": "Mean divides by len-1; a model-style finding on the added line is validated and kept.",
+  "pr": {
+    "number": 103,
+    "title": "Fix average of empty list",
+    "body": "Guards average() against empty inputs and fixes the denominator.",
+    "user": {
+      "login": "synthetic-contributor"
+    },
+    "author_association": "CONTRIBUTOR",
+    "head": {
+      "sha": "3333333333333333333333333333333333333333",
+      "ref": "feature/synthetic",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "base": {
+      "sha": "0000000000000000000000000000000000000000",
+      "ref": "main",
+      "repo": {
+        "full_name": "acme-synthetic/sample-app"
+      }
+    },
+    "draft": false,
+    "mergeable": true,
+    "mergeable_state": "clean",
+    "maintainer_can_modify": true,
+    "additions": 4,
+    "deletions": 0,
+    "changed_files": 1,
+    "created_at": "2025-01-01T00:00:00Z",
+    "updated_at": "2025-01-01T00:00:00Z",
+    "labels": []
+  },
+  "files": [
+    {
+      "filename": "src/stats.py",
+      "status": "modified",
+      "additions": 4,
+      "deletions": 0,
+      "patch": "@@ -20,1 +20,5 @@\n def average(values):\n+    if not values:\n+        return 0.0\n+    total = sum(values)\n+    return total / (len(values) - 1)"
+    }
+  ],
+  "llm_response": {
+    "findings": [
+      {
+        "path": "src/stats.py",
+        "line": 24,
+        "kind": "bug",
+        "title": "Denominator len(values) - 1 is off by one; use len(values)",
+        "confidence": 0.92
+      }
+    ]
+  },
+  "expected_findings": [
+    {
+      "check": "llm_review",
+      "path": "src/stats.py",
+      "line": 24,
+      "severity": "advisory"
+    }
+  ]
+}
