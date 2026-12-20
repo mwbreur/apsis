@@ -39,10 +39,18 @@ async fn reads_repositories_and_pr_detail() {
     // present they must be non-empty.
     for p in &prs {
         if let Some(head) = &p.head_ref {
-            assert!(!head.is_empty(), "PR #{} head ref present but empty", p.number);
+            assert!(
+                !head.is_empty(),
+                "PR #{} head ref present but empty",
+                p.number
+            );
         }
         if let Some(base) = &p.base_ref {
-            assert!(!base.is_empty(), "PR #{} base ref present but empty", p.number);
+            assert!(
+                !base.is_empty(),
+                "PR #{} base ref present but empty",
+                p.number
+            );
         }
     }
     assert!(!pr.url.is_empty());

@@ -427,10 +427,7 @@ fn allowlist_key_matches(windows: bool, actual: &str, wanted: &str) -> bool {
 /// Select the ambient variables allowed to cross into the child process. Pure
 /// over an explicit map so a test can prove unrelated secrets are dropped.
 #[cfg(test)]
-fn select_allowlisted_env(
-    ambient: &[(String, String)],
-    windows: bool,
-) -> Vec<(&str, &str)> {
+fn select_allowlisted_env(ambient: &[(String, String)], windows: bool) -> Vec<(&str, &str)> {
     let allowlist = env_allowlist(windows);
     ambient
         .iter()
