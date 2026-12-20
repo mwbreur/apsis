@@ -185,6 +185,7 @@ jobs:
           * macOS notarization status depends on Apple infrastructure availability
           * Linux AppImage requires execute permission: chmod +x *.AppImage
           NOTES
-          gh release create "$TAG" release-output/* \
+          # publish job has no checkout: gh must not guess the repo from cwd
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" release-output/* \
             --title "Apsis $TAG" \
             --notes-file release-notes.md
