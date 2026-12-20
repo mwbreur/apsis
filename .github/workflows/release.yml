@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -22,7 +21,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check all package versions against tag
-        run: python scripts/check_versions.py "${{ github.ref_name }}"
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python scripts/check_versions.py "$TAG"
 
   build-linux:
     name: Build Linux AppImage
@@ -163,8 +164,8 @@ jobs:
       - name: Publish GitHub release with all artifacts
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.ref_name }}"
           cat > release-notes.md <<NOTES
           ## Apsis ${TAG}
 
