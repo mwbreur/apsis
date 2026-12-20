@@ -318,8 +318,8 @@ export class AppState {
     private repoRequests = new LatestRequest<CursorPage<PrDto>>();
     private detailRequests = new LatestRequest<PrDetailDto>();
 
-    // Navigation state — persistent sidebar destinations
-    navSelected = $state<'overview' | 'repos' | 'prs' | 'review' | 'policies' | 'settings'>('overview');
+    // Navigation state — top-nav destinations (settings is a modal, opened via the header button)
+    navSelected = $state<'overview' | 'repos' | 'prs' | 'review' | 'policies'>('overview');
 
     // Navigation menu items
     navItems = $state([
@@ -328,7 +328,6 @@ export class AppState {
       { id: 'prs', label: 'Pull Requests', icon: '🔀' },
       { id: 'review', label: 'Review History', icon: '📜' },
       { id: 'policies', label: 'Policy Profiles', icon: '🛡️' },
-      { id: 'settings', label: 'Settings', icon: '⚙️' },
     ]);
 
     // Overview dashboard state

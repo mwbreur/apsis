@@ -2300,6 +2300,113 @@
     }
   }
   
+  /* Overview dashboard cards (#73 #74) — the markup shipped without styles; these
+     rules give the grid, stat chips and activity list their intended layout. */
+  .overview-dashboard {
+    margin-top: 14px;
+  }
+
+  .overview-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+
+  .overview-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    min-width: 0;
+  }
+
+  .overview-card h3 {
+    margin: 0 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .stats {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 13px;
+    color: var(--fg);
+    padding: 1px 0;
+  }
+
+  .stats.small {
+    font-size: 12px;
+  }
+
+  .activity-by-day {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .activity-by-day span {
+    background: var(--accent-soft);
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .repos-needing-attention span {
+    display: inline-block;
+    margin-top: 2px;
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .activity-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 260px;
+    overflow-y: auto;
+    margin-top: 4px;
+  }
+
+  .activity-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    font-size: 12px;
+    min-width: 0;
+  }
+
+  .activity-item .pr-number {
+    font-weight: 600;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  .activity-item .pr-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg);
+  }
+
+  .empty-state {
+    display: grid;
+    place-items: center;
+    min-height: 96px;
+    color: var(--muted);
+    font-size: 12px;
+  }
   @media (max-width: 960px) {
     .workspace {
       grid-template-columns: var(--w-repos, 240px) 6px minmax(0, 1fr);
