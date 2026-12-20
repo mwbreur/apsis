@@ -17,7 +17,15 @@ import {
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { loadLlmSettings, saveLlmSettings as persistLlmSettings } from './api';
 import { LatestRequest } from './selection';
-import { appendPage, createAccumulator, loadNextPage, type PageState } from './pagination';
+import { appendPage, createAccumulator, loadNextPage, type CursorPage, type PageState } from './pagination';
+import {
+  appendEntry,
+  computeDashboardMetrics,
+  loadReviewHistory,
+  saveReviewHistory,
+  type ReviewEntry,
+  type TrendDirection
+} from './reviewHistory';
 
 function fakeDetail(pr: PrDto, runs: CheckRunDto[]): PrDetailDto {
   const failed = runs.filter((r) => r.state === 'failure').length;
@@ -190,15 +198,10 @@ function isAuthFailure(message: string): boolean {
 }
 
 // Enterprise audit types (module scope — cannot be declared inside class body)
-type ReviewActionDto = {
-  id: string;
-  timestamp: number;
-  action: 'review' | 'approve' | 'comment' | 'request-change' | 'status-update';
-  prNumber: number;
-  repo: string;
-  user: string;
-  details: string;
-};
+// Issue #48: the entry schema lives in reviewHistory.ts so persistence,
+// validation and metric math are testable outside Svelte. The history is now
+// persisted (newest-first, 500-entry cap) instead of dying with the process.
+type ReviewActionDto = ReviewEntry;
 
 type ReviewFilter = 'all' | 'mine' | 'by-repo' | 'by-action';
 
@@ -297,7 +300,9 @@ export class AppState {
     busy = $state(false);
     error = $state<string | null>(null);
     demo = $state(false);
-    private repoRequests = new LatestRequest<PrDto[]>();
+    // Issue #47: the PR list runner carries whole cursor pages (items + endCursor
+    // + hasNextPage) so late-page guards and accumulators see page shape, not a bare array.
+    private repoRequests = new LatestRequest<CursorPage<PrDto>>();
     private detailRequests = new LatestRequest<PrDetailDto>();
 
     // Navigation state — persistent sidebar destinations
@@ -316,18 +321,29 @@ export class AppState {
     // Overview dashboard state
     overview = $state<{
       reviewVolume: { total: number; passing: number; failing: number; pending: number };
+      // Issue #48: rates and trend come from persisted review events; rates are
+      // null (unknown) when there are no decisions yet — never invented.
+      passRate: number | null;
+      blockRate: number | null;
+      trend: TrendDirection;
+      activityByDay: Array<{ date: string; total: number }>;
       repositoriesNeedingAttention: number;
       recentReviewActivity: PrDto[];
       emptyState: boolean;
     }>({
       reviewVolume: { total: 0, passing: 0, failing: 0, pending: 0 },
+      passRate: null,
+      blockRate: null,
+      trend: 'flat',
+      activityByDay: [],
       repositoriesNeedingAttention: 0,
       recentReviewActivity: [],
       emptyState: false,
     });
 
-    // Audit history — every review action is recorded immutably
-    reviewHistory = $state<ReviewActionDto[]>([]);
+    // Audit history — every review action is recorded immutably and persisted
+    // to localStorage (issue #48), newest-first, capped at 500 entries.
+    reviewHistory = $state<ReviewActionDto[]>(loadReviewHistory());
     historyIndex = $state(0);
 
     reviewFilter = $state<'all' | 'mine' | 'by-repo' | 'by-action'>('all');
@@ -375,7 +391,10 @@ export class AppState {
       user: this.account?.login ?? 'system',
       details,
     };
-    this.reviewHistory.unshift(entry);
+    // Issue #48: newest-first, id-deduplicated and capped at 500 entries, then
+    // persisted so the history survives application restart.
+    this.reviewHistory = appendEntry(this.reviewHistory, entry);
+    saveReviewHistory(this.reviewHistory);
     this.historyIndex = this.reviewHistory.length;
   }
 
@@ -419,23 +438,30 @@ export class AppState {
 
     loadOverview(): void {
      this.navSelected = 'overview';
-     // Compute overview from existing state
-     const repos = this.repos || [];
+     // Issue #48: overview metrics are computed from the REAL persisted review
+     // history, not from PR mergeability or star counts. Definitions live in
+     // reviewHistory.ts (approve = pass, request-change = block).
      const prs = this.prs || [];
-    this.overview = {
-      reviewVolume: {
-        total: prs.length,
-        // Check status comes from the `checks` field, not `mergeable` —
-        // mergeable describes clean-mergeability only (issue #46).
-        passing: prs.filter(p => p.checks === 'success').length,
-        failing: prs.filter(p => p.checks === 'failure').length,
-        pending: prs.filter(p => p.checks === 'pending' || p.checks === 'expected').length,
-      },
-       repositoriesNeedingAttention: repos.filter(r => (r.stars ?? 0) < 10).length,
+     const metrics = computeDashboardMetrics(this.reviewHistory);
+     const reposNeedingAttention = new Set(
+       this.reviewHistory.filter((r) => r.action === 'request-change').map((r) => r.repo)
+     );
+     this.overview = {
+       reviewVolume: {
+         total: metrics.total,
+         passing: metrics.passing,
+         failing: metrics.blocking,
+         pending: metrics.other,
+       },
+       passRate: metrics.passRate,
+       blockRate: metrics.blockRate,
+       trend: metrics.trend,
+       activityByDay: metrics.activityByDay,
+       repositoriesNeedingAttention: reposNeedingAttention.size,
        recentReviewActivity: prs.slice(0, 5),
-       emptyState: prs.length === 0,
+       emptyState: metrics.total === 0 && prs.length === 0,
      };
-    }
+   }
 
     createPolicyProfile(): void {
     const id = crypto.randomUUID?.() ?? `profile-${Date.now()}`;

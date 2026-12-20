@@ -276,14 +276,28 @@
       <div class="overview-grid">
         <div class="overview-card review-volume">
           <h3>Review Volume</h3>
-          <div class="stats">{app.overview.reviewVolume.total} total</div>
-          <div class="stats">{app.overview.reviewVolume.passing} passing</div>
-          <div class="stats">{app.overview.reviewVolume.failing} failing</div>
-          <div class="stats">{app.overview.reviewVolume.pending} pending</div>
+          <!-- Issue #48: totals reconcile with the persisted review history. -->
+          <div class="stats">{app.overview.reviewVolume.total} recorded events</div>
+          <div class="stats">{app.overview.reviewVolume.passing} approved</div>
+          <div class="stats">{app.overview.reviewVolume.failing} changes requested</div>
+          <div class="stats">{app.overview.reviewVolume.pending} other activity</div>
+          <div class="stats muted small">
+            pass rate {app.overview.passRate === null ? 'unknown (no decisions yet)' : `${Math.round(app.overview.passRate * 100)}%`} ·
+            block rate {app.overview.blockRate === null ? 'unknown' : `${Math.round(app.overview.blockRate * 100)}%`} ·
+            7-day trend {app.overview.trend}
+          </div>
+          {#if app.overview.activityByDay.length > 0}
+            <div class="stats muted small activity-by-day">
+              {#each app.overview.activityByDay as day (day.date)}
+                <span>{day.date.slice(5)}: {day.total}</span>
+              {/each}
+            </div>
+          {/if}
         </div>
         {#if app.overview.repositoriesNeedingAttention > 0}
           <div class="overview-card repos-needing-attention">
-            <h3>Repositories Needing Attention</h3>
+            <!-- Issue #48: derived from real review events (requested changes), not star counts. -->
+            <h3>Repositories With Requested Changes</h3>
             <span>{app.overview.repositoriesNeedingAttention}</span>
           </div>
         {/if}
