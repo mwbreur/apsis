@@ -130,7 +130,9 @@ class GitHub:
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "prbot",
         }
-        if self.token:
+        # Only send credentials to the configured API host — a caller-supplied absolute
+        # URL must never be able to leak the token to a third party. (#39)
+        if self.token and urllib.parse.urlparse(url).netloc == urllib.parse.urlparse(self.api).netloc:
             headers["Authorization"] = f"Bearer {self.token}"
         if data is not None:
             headers["Content-Type"] = "application/json"
@@ -393,12 +395,25 @@ class GitHub:
         blob = self.request("GET", art["archive_download_url"], raw=True, binary=True)
         out = {}
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-            total = 0
+            total = 0      # declared uncompressed bytes
+            read_total = 0 # actual bytes read (guards against lying headers / zip bombs, #38)
             for info in zf.infolist():
-                total += info.file_size
-                if total > max_bytes or len(out) > 20:
+                if len(out) >= 20:  # was "> 20": let a 21st file through (#44)
                     return None
-                out[info.filename] = zf.read(info)
+                total += info.file_size
+                if total > max_bytes:
+                    return None
+                buf = bytearray()
+                with zf.open(info) as fh:
+                    while True:
+                        chunk = fh.read(65536)
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                        read_total += len(chunk)
+                        if read_total > max_bytes:
+                            return None
+                out[info.filename] = bytes(buf)
         return out
 
     def add_reaction(self, repo: str, comment_id: int, content: str = "eyes") -> None:

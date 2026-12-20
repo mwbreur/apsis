@@ -394,8 +394,10 @@ export class AppState {
     const a = document.createElement('a');
     a.href = url;
     a.download = `apsis-review-history-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a); // click() is unreliable on detached anchors
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     loadOverview(): void {
@@ -870,8 +872,9 @@ export class AppState {
     try {
       unlistenLog = await listen<EngineLogEvent>('apsis-engine-log', (event) => {
         if (event.payload.runId !== runId) return;
-        if (event.payload.stream === 'stdout') log.stdout += `${event.payload.text}\n`;
-        else if (event.payload.stream === 'stderr') log.stderr += `${event.payload.text}\n`;
+        const MAX_LOG_CHARS = 200_000; // tail-only buffer: engines can emit unbounded output
+        if (event.payload.stream === 'stdout') log.stdout = (log.stdout + `${event.payload.text}\n`).slice(-MAX_LOG_CHARS);
+        else if (event.payload.stream === 'stderr') log.stderr = (log.stderr + `${event.payload.text}\n`).slice(-MAX_LOG_CHARS);
         ui.setLog({ ...log });
       });
       unlistenStatus = await listen<EngineStatusEvent>('apsis-engine-status', (event) => {

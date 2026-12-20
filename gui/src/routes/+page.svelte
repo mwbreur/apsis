@@ -29,7 +29,8 @@
     void app.init();
     // Restore saved view from localStorage
     const stored = localStorage.getItem(VIEWS_KEY);
-    if (stored) {
+    const validViews: readonly string[] = ['needs-attention', 'failing-checks', 'drafts', 'recently-updated'];
+    if (stored && validViews.includes(stored)) {
       savedViews = stored as typeof savedViews;
       viewTimestamp = new Date();
     }

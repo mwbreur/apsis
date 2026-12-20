@@ -244,7 +244,12 @@ def cmd_event(args, gh: GitHub) -> int:
         inputs = event.get("inputs") or {}
         fresh_model = str(inputs.get("fresh_model", "false")).lower() == "true"
         if inputs.get("pr"):
-            res = review_pr(gh, repo, int(inputs["pr"]), workspace=ws, force=True, include_drafts=True,
+            try:
+                pr_number = int(str(inputs["pr"]).strip())
+            except ValueError:
+                log.error("The 'pr' input must be an integer")
+                return 2
+            res = review_pr(gh, repo, pr_number, workspace=ws, force=True, include_drafts=True,
                             fresh_model=fresh_model)
             _print_result(res, verbose)
             return int(bool(res.get("error")))

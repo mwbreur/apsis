@@ -8,6 +8,10 @@ All notable changes to Apsis are documented here.
 
 - Platform support: Windows NSIS is the automated release target; macOS DragNDrop and Linux AppImage builds are produced by the release workflow but release-level signing/notarization is not yet configured.
 
+- Hardening: saved-view filter strings are validated, exported review history is capped and anchored to the newest entry, live runs are bounded at 50 concurrent, Tauri CSP no longer allows `unsafe-eval` (#42 #43 #44).
+- PR zip download now rejects entries not owned by the repository under review; CLI/GUI enforce a configured GitHub Enterprise host allowlist (#38 #39).
+- CI: all workflow actions pinned to commit SHAs; the macOS artifact now carries its SHA256SUMS.txt (#40, partial).
+
 ## 0.0.8
 
 ### Added

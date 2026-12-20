@@ -184,9 +184,12 @@ class Workspace:
             if r.code != 0:
                 log.warning("git apply --check failed: %s", r.out[-500:])
                 return False
-            r = run([*base, "--numstat", "-z", "-"], self.path, stdin=patch, env=_git_env())
+            # stdout only: git warnings on stderr must not pollute the parsed numstat (#44)
+            p = subprocess.run([*base, "--numstat", "-z", "-"], cwd=self.path, capture_output=True, timeout=300,
+                               input=patch.encode("utf-8", "surrogateescape"), env=_git_env())
+            numstat = (p.stdout or b"").decode("utf-8", "surrogateescape")
             touched = set()
-            for entry in r.out.split("\0"):
+            for entry in numstat.split("\0"):
                 parts = entry.split("\t", 2)
                 if len(parts) == 3 and parts[2]:
                     touched.add(parts[2].strip("\n"))
