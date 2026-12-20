@@ -51,21 +51,15 @@ jobs:
           export TAURI_PLATFORM=linux
           npm run tauri -- build --bundles appimage
       - name: Generate SHA256 checksums
-        working-directory: gui
-        shell: bash
         run: |
-          BUNDLE_DIR="src-tauri/target/release/bundle/appimage"
-          if [ ! -d "$BUNDLE_DIR" ]; then
-            echo "::error::No bundle directory at $BUNDLE_DIR"
-            exit 1
-          fi
-          APPIMAGE=$(ls -1t "$BUNDLE_DIR"/*.AppImage 2>/dev/null | head -1 || ls -1t "$BUNDLE_DIR"/*.appimage 2>/dev/null | head -1)
+          BUNDLE_DIR="gui/src-tauri/target/release/bundle/appimage"
+          APPIMAGE=$(ls -1t "$BUNDLE_DIR"/*.AppImage "$BUNDLE_DIR"/*.appimage 2>/dev/null | head -1)
           if [ -z "$APPIMAGE" ]; then
-            echo "::error::No .appimage file found in $BUNDLE_DIR"
-            ls -la "$BUNDLE_DIR"/ || true
+            echo "::error::No AppImage found in $BUNDLE_DIR"
+            ls -la "$BUNDLE_DIR" || true
             exit 1
           fi
-          sha256sum "$APPIMAGE" > SHA256SUMS.txt
+          ( cd "$BUNDLE_DIR" && sha256sum "$(basename "$APPIMAGE")" > SHA256SUMS-linux.txt )
       - uses: actions/upload-artifact@v4
         with:
           name: apsis-linux-appimage
@@ -99,10 +93,11 @@ jobs:
           if (-not $files) { throw "Tauri did not produce an NSIS installer." }
           New-Item -ItemType Directory -Force -Path release-output | Out-Null
           Copy-Item $files.FullName release-output/
-          Get-ChildItem release-output -File | ForEach-Object {
+          $lines = $files | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$hash  $($_.Name)" | Add-Content release-output/SHA256SUMS.txt
+            "$hash  $($_.Name)"
           }
+          Set-Content -Path release-output/SHA256SUMS-windows.txt -Value $lines
       - uses: actions/upload-artifact@v4
         with:
           name: apsis-windows-nsis
@@ -134,18 +129,24 @@ jobs:
           format: spdx-json
           output-file: release-output/apsis-source-sbom.spdx.json
           upload-artifact: false
-      - name: Attest Linux AppImage and SBOM provenance
+      - name: Attest Linux AppImage provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-output/*-*-linux-*.appimage
-                - name: Attest Windows NSIS and SBOM provenance
+          subject-path: release-output/*.AppImage
+      - name: Attest Windows NSIS installer provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-output/*.exe
-                - uses: actions/upload-artifact@v4
+          subject-path: release-output/*-setup.exe
+      - uses: actions/upload-artifact@v4
         with:
           name: apsis-provenance
-          path: release-output/*
+          path: |
+            release-output/*.AppImage
+            release-output/*.appimage
+            release-output/*-setup.exe
+            release-output/SHA256SUMS-linux.txt
+            release-output/SHA256SUMS-windows.txt
+            release-output/apsis-source-sbom.spdx.json
           if-no-files-found: error
 
   release:
@@ -154,7 +155,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -164,25 +164,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" release-output/* \
-            --title "Apsis ${{ github.ref_name }}" \
-            --body "
+          TAG="${{ github.ref_name }}"
+          cat > release-notes.md <<NOTES
+          ## Apsis ${TAG}
 
-            ## Apsis ${{ github.ref_name }}
+          ### Downloads
 
-            ### Downloads
+          * **Linux (AppImage)**: Apsis.Console_${TAG#v}_*.AppImage — verify with SHA256SUMS-linux.txt
+          * **Windows (NSIS installer)**: Apsis.Console_${TAG#v}_x64-setup.exe — verify with SHA256SUMS-windows.txt
+          * **Source SBOM**: apsis-source-sbom.spdx.json (SPDX JSON), plus GitHub build provenance attestations
 
-            * **Linux (AppImage)**: `apsis-*-linux-x86_64.appimage` — `sha256sum -c SHA256SUMS.txt`
-            * **Windows (NSIS installer)**: `Apsis Setup.exe` — `certutil -hashfile "Apsis Setup.exe" SHA256`
+          ### Verification
 
-            ### Verification
+          Checksums ensure artifact integrity; provenance attestations link each artifact to this exact commit.
 
-            All artifacts are signed and have SBOM/provenance attestations. Checksums ensure integrity.
+          ### Known limitations
 
-            ### Known limitations
-
-            * NSIS installer does not include auto-update support in this release series
-            * macOS notarization status depends on Apple infrastructure availability
-            * Linux AppImage requires execute permission: `chmod +x *.appimage`
-            " \
-            --tag-name "${{ github.ref_name }}"
+          * NSIS installer does not include auto-update support in this release series
+          * macOS notarization status depends on Apple infrastructure availability
+          * Linux AppImage requires execute permission: chmod +x *.AppImage
+          NOTES
+          gh release create "$TAG" release-output/* \
+            --title "Apsis $TAG" \
+            --notes-file release-notes.md
