@@ -35,8 +35,24 @@ async fn reads_repositories_and_pr_detail() {
     );
 
     let pr = &prs[0];
-    assert!(!pr.head_ref.is_empty());
-    assert!(!pr.base_ref.is_empty());
+    // Refs may be null when the branch was deleted (merged/closed PRs); when
+    // present they must be non-empty.
+    for p in &prs {
+        if let Some(head) = &p.head_ref {
+            assert!(
+                !head.is_empty(),
+                "PR #{} head ref present but empty",
+                p.number
+            );
+        }
+        if let Some(base) = &p.base_ref {
+            assert!(
+                !base.is_empty(),
+                "PR #{} base ref present but empty",
+                p.number
+            );
+        }
+    }
     assert!(!pr.url.is_empty());
 
     let detail = api
@@ -47,6 +63,20 @@ async fn reads_repositories_and_pr_detail() {
     assert_eq!(detail.number, pr.number);
     assert!(!detail.head_sha.is_empty());
     assert_eq!(detail.checks.total, detail.check_runs.len() as u32);
+
+    // Issue #58 regression: merged PRs whose head branch was deleted report
+    // "headRef": null. Listing a repo with such PRs must deserialize instead
+    // of failing with "invalid type: null, expected struct ListRef".
+    let limbo = api
+        .list_prs("mwbreur", "Limbo", 10)
+        .await
+        .expect("list mwbreur/Limbo pull requests (issue #58 regression)");
+    let null_heads = limbo.iter().filter(|p| p.head_ref.is_none()).count();
+    println!(
+        "Limbo: {} PRs listed, {} with deleted head ref",
+        limbo.len(),
+        null_heads
+    );
 
     println!(
         "PR #{}: {} | checks={} runs={} source={}",

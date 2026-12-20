@@ -2,6 +2,15 @@
 
 All notable changes to Apsis are documented here.
 
+## Unreleased
+
+### Fixed
+
+- The PR list no longer fails to load repositories that contain merged PRs whose
+  head branch was deleted: GitHub reports `headRef: null` for those, and refs are
+  now optional end-to-end (GraphQL list/detail and REST paths), with the detail
+  view rendering `(deleted)` for a null ref (#58).
+
 ## 0.0.9
 
 Platform support: Windows NSIS is the automated release target; macOS DragNDrop and Linux AppImage builds are produced by the release workflow but release-level signing/notarization is not yet configured.

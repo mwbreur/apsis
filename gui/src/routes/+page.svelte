@@ -716,7 +716,7 @@
             
             <div class="detail-meta">
               <span>{app.detail.author}</span>
-              <span>{app.detail.baseRef} ← {app.detail.headRef}</span>
+              <span>{app.detail.baseRef ?? '(deleted)'} ← {app.detail.headRef ?? '(deleted)'}</span>
               <span>+{app.detail.additions} −{app.detail.deletions}</span>
               <span>{app.detail.changedFiles} files</span>
               {#if app.detail.draft}<span class="badge draft">draft</span>{/if}
