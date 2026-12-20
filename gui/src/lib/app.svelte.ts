@@ -300,6 +300,15 @@ export class AppState {
   checkRepoLog = $state<{ stdout: string; stderr: string }>({ stdout: '', stderr: '' });
   checkRepoStatus = $state('Idle');
   checkRepoElapsed = $state(0);
+  // Issue #64 addition 1 — repo config viewer (engine `config --repo/--ref`).
+  configBranch = $state('');
+  repoConfigOutput = $state<RunOutputDto | null>(null);
+  repoConfigError = $state<string | null>(null);
+  repoConfigLoading = $state(false);
+  // Issue #64 addition 2 — pinned lint tools viewer (engine `pins --workspace`).
+  repoPinsOutput = $state<RunOutputDto | null>(null);
+  repoPinsError = $state<string | null>(null);
+  repoPinsLoading = $state(false);
   repoLimit = $state('20');
     busy = $state(false);
     error = $state<string | null>(null);

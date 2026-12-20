@@ -38,6 +38,31 @@ def test_config_merges_and_keeps_defaults():
     assert cfg["llm"]["provider"] == "auto"
 
 
+def test_config_repo_reads_and_merges(capsys):
+    import argparse
+    import yaml
+    from prbot.cli import cmd_config
+    from .fakes import FakeGitHub
+    gh = FakeGitHub()
+    gh.repo_files[".github/prereview.yml"] = "skip_drafts: false\n"
+    rc = cmd_config(argparse.Namespace(file=None, repo="o/r", ref="main"), gh)
+    out = capsys.readouterr().out
+    assert rc == 0
+    cfg = yaml.safe_load(out)
+    assert cfg["skip_drafts"] is False  # repo value overrides the default
+    assert cfg["enabled"] is True       # untouched default is preserved
+
+
+def test_config_repo_requires_ref(capsys):
+    import argparse
+    from prbot.cli import cmd_config
+    from .fakes import FakeGitHub
+    gh = FakeGitHub()
+    rc = cmd_config(argparse.Namespace(file=None, repo="o/r", ref=None), gh)
+    assert rc == 2
+    assert "needs --ref" in capsys.readouterr().err
+
+
 def test_parse_json_strips_hermes_think_block():
     text = '<think>Let me check line 12 carefully... {"not": "this"}</think>\n{"findings": []}'
     assert _parse_json(text) == {"findings": []}

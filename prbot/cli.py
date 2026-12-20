@@ -26,10 +26,10 @@ import yaml
 
 from . import __version__, analyzer, apsis_env
 from .commands import handle_comment
-from .config import parse_config
+from .config import load_config, parse_config
 from .audit import append_event, export_events, make_event
 from .policy import resolve_profiles
-from .github import ConfigurationError, GitHub
+from .github import ConfigurationError, GitHub, GitHubError
 from .runner import render_report, review_pr, sweep
 from .workspace import server_url
 
@@ -314,6 +314,24 @@ def cmd_event(args, gh: GitHub) -> int:
 
 
 def cmd_config(args, gh: GitHub | None) -> int:
+    repo = getattr(args, "repo", None)
+    if repo:
+        if gh is None:
+            print("config --repo could not open a GitHub client", file=sys.stderr)
+            return 2
+        if not gh.token:
+            print("no GITHUB_TOKEN/GH_TOKEN set; only public repos can be read", file=sys.stderr)
+        ref = (getattr(args, "ref", None) or "").strip()
+        if not ref:
+            print("config --repo needs --ref BRANCH to read the config from", file=sys.stderr)
+            return 2
+        try:
+            cfg = load_config(gh, repo, ref)
+        except GitHubError as exc:
+            print(f"could not read config for {repo}: {exc}", file=sys.stderr)
+            return 2
+        print(yaml.safe_dump(dict(cfg), sort_keys=False))
+        return 0
     text = None
     if args.file:
         with open(args.file, encoding="utf-8") as fh:
@@ -498,6 +516,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("config", help="print the merged config")
     c.add_argument("file", nargs="?")
+    c.add_argument("--repo", help="fetch and merge this repo's config from GitHub (OWNER/REPO)")
+    c.add_argument("--ref", help="branch/ref to read the config from (required with --repo)")
     return p
 
 
@@ -573,7 +593,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "llm-check":
         return cmd_llm_check(args)
     if args.cmd == "config":
-        return cmd_config(args, None)
+        gh = None
+        if getattr(args, "repo", None):
+            try:
+                gh = GitHub(dry_run=True)
+            except ConfigurationError as exc:
+                log.error("%s", exc)
+                return 2
+        return cmd_config(args, gh)
     if args.cmd == "policy-resolve":
         return cmd_policy_resolve(args, None)
     if args.cmd == "pins":
