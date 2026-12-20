@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prbot"
-version = "0.0.9"
+version = "0.0.10"
 description = "Apsis reviews GitHub pull requests, comments on findings, and can apply supported lint fixes."
 readme = "README.md"
 license = {file = "LICENSE"}

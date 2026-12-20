@@ -2,7 +2,7 @@
 
 All notable changes to Apsis are documented here.
 
-## Unreleased
+## 0.0.10
 
 ### Fixed
 
