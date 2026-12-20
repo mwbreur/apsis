@@ -17,6 +17,7 @@ import {
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { loadLlmSettings, saveLlmSettings as persistLlmSettings } from './api';
 import { LatestRequest } from './selection';
+import { appendPage, createAccumulator, loadNextPage, type PageState } from './pagination';
 
 function fakeDetail(pr: PrDto, runs: CheckRunDto[]): PrDetailDto {
   const failed = runs.filter((r) => r.state === 'failure').length;
@@ -243,6 +244,12 @@ export class AppState {
   account = $state<AccountDto | null>(null);
   githubAppLogin = $state<{ userCode: string; verificationUri: string; expiresIn: number; interval: number } | null>(null);
   repos = $state<RepoDto[]>([]);
+  // Cursor-pagination accumulators (issue #47): endCursor/hasNextPage per source
+  // so "Load more" appends instead of replacing what is already loaded.
+  repoPages = $state<PageState<RepoDto>>(createAccumulator<RepoDto>('repos'));
+  reposLoadingMore = $state(false);
+  prPages = $state<PageState<PrDto>>(createAccumulator<PrDto>(''));
+  prsLoadingMore = $state(false);
   repoQuery = $state('');
   selectedRepo = $state<string | null>(null);
   prs = $state<PrDto[]>([]);
@@ -566,7 +573,7 @@ export class AppState {
         }
         this.authError = `GitHub profile request failed: ${message}`;
         try {
-          this.repos = await api.repos();
+          await this.loadReposPage();
         } catch (reposErr) {
           this.authError = `GitHub is temporarily unavailable: ${errorMessage(reposErr)}. Your saved token is intact; retry.`;
           return;
@@ -578,7 +585,7 @@ export class AppState {
 
       this.account = account;
       try {
-        this.repos = await api.repos();
+        await this.loadReposPage();
         if (this.repos[0]) await this.selectRepo(this.repos[0].nameWithOwner);
       } catch (err) {
         this.error = errorMessage(err);
@@ -593,7 +600,7 @@ export class AppState {
         this.account = await api.saveToken(token);
         this.githubSaved = true;
         try {
-          this.repos = await api.repos();
+          await this.loadReposPage();
           this.demo = false;
           if (this.repos[0]) {
             await this.selectRepo(this.repos[0].nameWithOwner);
@@ -639,7 +646,7 @@ export class AppState {
             interval = result.interval;
             if (result.complete && result.account) {
               this.account = result.account;
-              this.repos = await api.repos();
+              await this.loadReposPage();
               this.demo = false;
               this.githubAppLogin = null;
               if (this.repos[0]) await this.selectRepo(this.repos[0].nameWithOwner);
@@ -669,11 +676,69 @@ export class AppState {
         this.busy = false;
       }
     }
+    /** First page of repositories; resets any previously loaded pages. */
+    async loadReposPage(): Promise<void> {
+        const page = await api.reposPage();
+        const result = appendPage(createAccumulator<RepoDto>('repos'), page);
+        this.repoPages = result.state;
+        this.repos = result.state.items;
+    }
+
+    /** Appends the next repository page. Repositories already loaded survive an
+     * API error mid-pagination (issue #47). */
+    async loadMoreRepos(): Promise<void> {
+        if (this.reposLoadingMore || !this.repoPages.hasNextPage) return;
+        this.reposLoadingMore = true;
+        try {
+            const result = await loadNextPage(this.repoPages, (cursor) =>
+                api.reposPage(undefined, cursor)
+            );
+            if (result.error) {
+                this.error = `Could not load more repositories: ${result.error}`;
+                return;
+            }
+            this.repoPages = result.state;
+            this.repos = result.state.items;
+        } finally {
+            this.reposLoadingMore = false;
+        }
+    }
+
+    /** Appends the next PR page for the selected repo. A page that lands after
+     * the selection changed is dropped instead of overwriting (issue #47). */
+    async loadMorePrs(): Promise<void> {
+        const repo = this.selectedRepo;
+        if (repo === null || this.prsLoadingMore || !this.prPages.hasNextPage) return;
+        this.prsLoadingMore = true;
+        try {
+            const [owner, name] = repo.split('/');
+            const result = await loadNextPage(
+                this.prPages,
+                (cursor) => api.prsPage(owner, name, 30, cursor),
+                repo
+            );
+            if (result.error) {
+                this.prsError = `Could not load more pull requests: ${result.error}`;
+                return;
+            }
+            // Issue #47: loading the next page must never overwrite a newer
+            // repository selection — both the source guard and this check apply.
+            if (this.selectedRepo !== repo) return;
+            this.prPages = result.state;
+            this.prs = result.state.items;
+        } finally {
+            this.prsLoadingMore = false;
+        }
+    }
+
     async selectRepo(repo: string): Promise<void> {
         this.repoRequests.invalidate();
         this.detailRequests.invalidate();
         this.selectedRepo = repo;
         this.prs = [];
+        // Reset-on-source-change (issue #47): a fresh accumulator per repository
+        // so cursors and items never leak across selections.
+        this.prPages = createAccumulator<PrDto>(repo);
         this.selectedNumber = null;
         this.detail = null;
         this.detailLoading = false;
@@ -689,9 +754,15 @@ export class AppState {
 
         const [owner, name] = repo.split('/');
         void this.repoRequests.run(
-          () => api.prs(owner, name),
-          (prs) => {
-            if (this.selectedRepo === repo) this.prs = prs;
+          () => api.prsPage(owner, name),
+          (page) => {
+            // Issue #47: a late page for a stale repo must not overwrite the
+            // newer selection; the accumulator guard checks the source too.
+            if (this.selectedRepo !== repo) return;
+            const result = appendPage(createAccumulator<PrDto>(repo), page, repo);
+            if (!result.applied) return;
+            this.prPages = result.state;
+            this.prs = result.state.items;
           },
           (err) => {
             if (this.selectedRepo === repo) this.prsError = errorMessage(err);

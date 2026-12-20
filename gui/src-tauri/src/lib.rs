@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use github::{AccountDto, Api, PrDetailDto, PrDto, RepoDto};
+use github::{AccountDto, Api, PrDetailDto, PrPageDto, RepoPageDto};
 
 #[derive(Clone)]
 struct PendingDeviceAuth {
@@ -591,9 +591,14 @@ fn clear_llm_api_key() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn list_repos(state: State<'_, AppState>) -> Result<Vec<RepoDto>, String> {
+async fn list_repos(
+    state: State<'_, AppState>,
+    first: Option<u32>,
+    after: Option<String>,
+) -> Result<RepoPageDto, String> {
+    let first = first.unwrap_or(50).clamp(1, 100);
     let api = api_from_state(&state).await?;
-    api.list_repos(50).await
+    api.list_repos_page(first, after).await
 }
 
 #[tauri::command]
@@ -602,10 +607,11 @@ async fn list_prs(
     owner: String,
     name: String,
     limit: Option<u32>,
-) -> Result<Vec<PrDto>, String> {
+    after: Option<String>,
+) -> Result<PrPageDto, String> {
     let limit = limit.unwrap_or(30).clamp(1, 100);
     let api = api_from_state(&state).await?;
-    api.list_prs(&owner, &name, limit).await
+    api.list_prs_page(&owner, &name, limit, after).await
 }
 
 #[tauri::command]

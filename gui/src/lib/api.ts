@@ -51,6 +51,21 @@ export interface RepoDto {
   description: string | null;
 }
 
+/** One cursor page of repositories or pull requests (issue #47).
+ * `endCursor` feeds the next request's `after` variable; `hasNextPage`
+ * drives the Load more button and the loaded-count display. */
+export interface RepoPageDto {
+  items: RepoDto[];
+  endCursor: string | null;
+  hasNextPage: boolean;
+}
+
+export interface PrPageDto {
+  items: PrDto[];
+  endCursor: string | null;
+  hasNextPage: boolean;
+}
+
 export interface LabelDto {
   name: string;
   color: string;
@@ -195,9 +210,12 @@ export const api = {
   saveLlmApiKey: (key: string) => invoke<void>('save_llm_api_key', { key }),
   hasLlmApiKey: () => invoke<boolean>('has_llm_api_key'),
   clearLlmApiKey: () => invoke<void>('clear_llm_api_key'),
-  repos: () => invoke<RepoDto[]>('list_repos'),
-  prs: (owner: string, name: string, limit = 30) =>
-    invoke<PrDto[]>('list_prs', { owner, name, limit }),
+  // Issue #47: cursor-paginated listings. Omitting `after` fetches the
+  // same first page as before; passing an endCursor continues past it.
+  reposPage: (first?: number, after?: string | null) =>
+    invoke<RepoPageDto>('list_repos', { first: first ?? null, after: after ?? null }),
+  prsPage: (owner: string, name: string, limit = 30, after?: string | null) =>
+    invoke<PrPageDto>('list_prs', { owner, name, limit, after: after ?? null }),
   pr: (owner: string, name: string, number: number) =>
     invoke<PrDetailDto>('get_pr', { owner, name, number }),
   locateEngine: (engine: string) => invoke<string>('locate_engine', { engine }),

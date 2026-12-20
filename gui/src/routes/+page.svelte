@@ -24,6 +24,25 @@
   let totalRepos = $state(0);
   let totalPages = $state(0);
   
+  // Debounced repository search (issue #47): typing must not re-filter on
+  // every keystroke; the query lands in app state after a short pause.
+  let repoQueryTimer: ReturnType<typeof setTimeout> | null = null;
+  function queueRepoQuery(value: string): void {
+    if (repoQueryTimer !== null) clearTimeout(repoQueryTimer);
+    repoQueryTimer = setTimeout(() => {
+      app.repoQuery = value;
+    }, 250);
+  }
+  
+  // Load more repositories, then keep the local page window honest (issue #47).
+  async function moreRepos(): Promise<void> {
+    await app.loadMoreRepos();
+    totalPages = Math.ceil(app.repos.length / perPage);
+    if (reposPage > totalPages && totalPages > 0) {
+      reposPage = totalPages;
+    }
+  }
+  
   // Filter/sort state
   let repoFilter = $state<'all' | 'private' | 'public'>('all');
   let prFilter = $state<PrFilter>('open');
@@ -78,6 +97,17 @@
   function filteredRepos() {
     const all = app.repos || [];
     let filtered = all;
+    
+    // Apply the debounced search query (issue #47). Server-side search is a
+    // follow-up; this at least searches everything loaded, not one local page.
+    const q = (app.repoQuery ?? '').trim().toLowerCase();
+    if (q) {
+      filtered = filtered.filter(
+        (r) =>
+          r.nameWithOwner.toLowerCase().includes(q) ||
+          (r.description ?? '').toLowerCase().includes(q)
+      );
+    }
     
     // Apply filter
     if (repoFilter !== 'all') {
@@ -439,7 +469,13 @@
           <h2>Repositories</h2>
           <span class="count">{app.repos.length}</span>
           
-          <div style="margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+            <div style="margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+              <input
+                class="search small"
+                placeholder="Search repositories…"
+                value={app.repoQuery}
+                oninput={(e) => queueRepoQuery((e.target as HTMLInputElement).value)}
+              />
             <select class="search small" onchange={($event) => setRepoFilter(($event.target as HTMLSelectElement).value as 'all' | 'private' | 'public')}>
               <option value="all">All repositories</option>
               <option value="private">Private only</option>
@@ -476,6 +512,14 @@
                 </button>
               {/each}
               
+              <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px; justify-content: space-between;">
+                <span class="small muted" data-testid="repos-loaded">{app.repos.length} loaded{app.repoPages.hasNextPage ? ' — more available' : ''}</span>
+                {#if app.repoPages.hasNextPage}
+                  <button class="ghost small" disabled={app.reposLoadingMore} onclick={() => void moreRepos()}>
+                    {app.reposLoadingMore ? 'Loading…' : 'Load more repositories'}
+                  </button>
+                {/if}
+              </div>
               {#if totalPages > 1}
                 <div class="pagination" style="margin-top: 10px; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px;">
                   <button class="ghost small" onclick={prevPage} disabled={reposPage <= 1}>← Prev</button>
@@ -521,6 +565,12 @@
           </select>
           {#if prSortBy === 'updated' || prSortBy === 'checks' || prSortBy === 'files'}
             <span class="small">{prSortDir === 'asc' ? '↑' : '↓'}</span>
+          {/if}
+          {#if app.prsPages.hasNextPage}
+            <span class="small muted" data-testid="prs-loaded">{app.prs.length} loaded — more available</span>
+            <button class="ghost small" disabled={app.prsLoadingMore} onclick={() => void app.loadMorePrs()}>
+              {app.prsLoadingMore ? 'Loading…' : 'Load more pull requests'}
+            </button>
           {/if}
         </div>
         

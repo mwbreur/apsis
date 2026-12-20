@@ -19,6 +19,31 @@ pub struct AccountDto {
     pub avatar_url: String,
 }
 
+/// Cursor-paginated list responses (issue #47). `end_cursor` feeds the next
+/// request's `after` variable; `has_next_page` drives the "load more" UI.
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPageDto {
+    pub items: Vec<RepoDto>,
+    pub end_cursor: Option<String>,
+    pub has_next_page: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PrPageDto {
+    pub items: Vec<PrDto>,
+    pub end_cursor: Option<String>,
+    pub has_next_page: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListPageInfo {
+    end_cursor: Option<String>,
+    has_next_page: bool,
+}
+
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoDto {
@@ -263,11 +288,17 @@ struct ListRollup {
 
 /// The list query requests every lifecycle state (OPEN, CLOSED, MERGED) so the
 /// console can filter by open/closed/merged/draft client-side (issue #46).
-fn list_prs_query() -> &'static str {
-    r#"
-        query RepoPullRequests($owner: String!, $name: String!, $first: Int!) {
+    fn list_prs_query() -> &'static str {
+        r#"
+        query RepoPullRequests($owner: String!, $name: String!, $first: Int!, $after: String) {
           repository(owner: $owner, name: $name) {
-            pullRequests(first: $first, states: [OPEN, CLOSED, MERGED], orderBy: {field: UPDATED_AT, direction: DESC}) {
+            pullRequests(
+              first: $first
+              after: $after
+              states: [OPEN, CLOSED, MERGED]
+              orderBy: {field: UPDATED_AT, direction: DESC}
+            ) {
+              pageInfo { endCursor hasNextPage }
               nodes {
                 number
                 title
@@ -639,6 +670,17 @@ impl Api {
     }
 
     pub async fn list_repos(&self, first: u32) -> Result<Vec<RepoDto>, String> {
+        Ok(self.list_repos_page(first, None).await?.items)
+    }
+
+    /// Cursor-paginated repository listing (issue #47). With `after: None` this
+    /// fetches the same first page as before — GitHub treats a missing/null
+    /// `after` as "start from the beginning" — so default behavior is unchanged.
+    pub async fn list_repos_page(
+        &self,
+        first: u32,
+        after: Option<String>,
+    ) -> Result<RepoPageDto, String> {
         #[derive(Deserialize)]
         struct Response {
             viewer: Viewer,
@@ -648,8 +690,10 @@ impl Api {
             repositories: Repos,
         }
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct Repos {
             nodes: Vec<RepoNode>,
+            page_info: ListPageInfo,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -668,9 +712,14 @@ impl Api {
         }
 
         let query = r#"
-            query ViewerRepos($first: Int!) {
+            query ViewerRepos($first: Int!, $after: String) {
               viewer {
-                repositories(first: $first, orderBy: {field: PUSHED_AT, direction: DESC}) {
+                repositories(
+                  first: $first
+                  after: $after
+                  orderBy: {field: PUSHED_AT, direction: DESC}
+                ) {
+                  pageInfo { endCursor hasNextPage }
                   nodes {
                     nameWithOwner
                     name
@@ -685,28 +734,36 @@ impl Api {
             }
         "#;
 
-        let response: Response = self
-            .gql(query, serde_json::json!({ "first": first }))
-            .await?;
+        // Omit `after` entirely when no cursor was passed: the GraphQL request
+        // then matches the pre-pagination shape and fetches the first page.
+        let mut variables = serde_json::json!({ "first": first });
+        if let Some(cursor) = after {
+            variables["after"] = serde_json::Value::String(cursor);
+        }
 
-        Ok(response
-            .viewer
-            .repositories
-            .nodes
-            .into_iter()
-            .map(|node| RepoDto {
-                default_branch: node
-                    .default_branch_ref
-                    .map(|b| b.name)
-                    .unwrap_or_else(|| "main".into()),
-                name_with_owner: node.name_with_owner,
-                name: node.name,
-                private: node.is_private,
-                stars: node.stargazer_count,
-                updated_at: node.updated_at,
-                description: node.description,
-            })
-            .collect())
+        let response: Response = self.gql(query, variables).await?;
+        let repositories = response.viewer.repositories;
+
+        Ok(RepoPageDto {
+            items: repositories
+                .nodes
+                .into_iter()
+                .map(|node| RepoDto {
+                    default_branch: node
+                        .default_branch_ref
+                        .map(|b| b.name)
+                        .unwrap_or_else(|| "main".into()),
+                    name_with_owner: node.name_with_owner,
+                    name: node.name,
+                    private: node.is_private,
+                    stars: node.stargazer_count,
+                    updated_at: node.updated_at,
+                    description: node.description,
+                })
+                .collect(),
+            end_cursor: repositories.page_info.end_cursor,
+            has_next_page: repositories.page_info.has_next_page,
+        })
     }
 
     pub async fn list_prs(
@@ -715,6 +772,18 @@ impl Api {
         name: &str,
         first: u32,
     ) -> Result<Vec<PrDto>, String> {
+        Ok(self.list_prs_page(owner, name, first, None).await?.items)
+    }
+
+    /// Cursor-paginated PR listing (issue #47). `after: None` fetches the same
+    /// first page as before; a cursor continues past the loaded pages.
+    pub async fn list_prs_page(
+        &self,
+        owner: &str,
+        name: &str,
+        first: u32,
+        after: Option<String>,
+    ) -> Result<PrPageDto, String> {
         #[derive(Deserialize)]
         struct Response {
             repository: Repo,
@@ -725,28 +794,31 @@ impl Api {
             pull_requests: Prs,
         }
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct Prs {
             nodes: Vec<ListPrNode>,
+            page_info: ListPageInfo,
         }
 
-        let response: Response = self
-            .gql(
-                list_prs_query(),
-                serde_json::json!({
-                    "owner": owner,
-                    "name": name,
-                    "first": first,
-                }),
-            )
-            .await?;
+        // Omit `after` entirely when no cursor was passed so the request keeps
+        // its pre-pagination shape and fetches the first page.
+        let mut variables = serde_json::json!({
+            "owner": owner,
+            "name": name,
+            "first": first,
+        });
+        if let Some(cursor) = after {
+            variables["after"] = serde_json::Value::String(cursor);
+        }
 
-        Ok(response
-            .repository
-            .pull_requests
-            .nodes
-            .into_iter()
-            .map(map_list_pr)
-            .collect())
+        let response: Response = self.gql(list_prs_query(), variables).await?;
+        let pull_requests = response.repository.pull_requests;
+
+        Ok(PrPageDto {
+            items: pull_requests.nodes.into_iter().map(map_list_pr).collect(),
+            end_cursor: pull_requests.page_info.end_cursor,
+            has_next_page: pull_requests.page_info.has_next_page,
+        })
     }
 
     pub async fn get_pr(
@@ -1289,6 +1361,39 @@ mod tests {
         assert!(query.contains("mergedAt"));
         assert!(query.contains("createdAt"));
         assert!(query.contains("isDraft"));
+    }
+
+    #[test]
+    fn list_queries_expose_cursor_pagination() {
+        // Issue #47: the PR query must carry pageInfo and an optional after cursor.
+        let query = list_prs_query();
+        assert!(query.contains("$after: String"));
+        assert!(query.contains("after: $after"));
+        assert!(query.contains("pageInfo { endCursor hasNextPage }"));
+    }
+
+    #[test]
+    fn page_info_parses_end_cursor_and_has_next_page() {
+        let info: ListPageInfo = serde_json::from_value(serde_json::json!({
+            "endCursor": "Y3Vyc29yOnYyOpHO",
+            "hasNextPage": true
+        }))
+        .unwrap();
+        assert_eq!(info.end_cursor.as_deref(), Some("Y3Vyc29yOnYyOpHO"));
+        assert!(info.has_next_page);
+    }
+
+    #[test]
+    fn page_dtos_serialize_camel_case_for_the_frontend() {
+        let value = serde_json::to_value(RepoPageDto {
+            items: vec![],
+            end_cursor: None,
+            has_next_page: false,
+        })
+        .unwrap();
+        assert_eq!(value["items"].as_array().unwrap().len(), 0);
+        assert!(value["endCursor"].is_null());
+        assert_eq!(value["hasNextPage"], false);
     }
 
     fn list_pr_node(state: &str, merged_at: Option<&str>, mergeable: Option<&str>) -> ListPrNode {
