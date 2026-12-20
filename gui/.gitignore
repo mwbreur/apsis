@@ -3,3 +3,5 @@ build/
 .svelte-kit/
 src-tauri/target/
 dist/
+test-results/
+playwright-report/
