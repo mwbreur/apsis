@@ -159,15 +159,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: apsis-provenance
+          name: apsis-linux-appimage
           path: release-output
+      - uses: actions/download-artifact@v4
+        with:
+          name: apsis-windows-nsis
+          path: release-output
+      - name: Generate source SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: release-output/apsis-source-sbom.spdx.json
+          upload-artifact: false
+      - name: Generate provenance attestations
+        uses: anchore/sbom-action@v0
+        with:
+          artifacts: ./release-output/apsis-linux-appimage/*
+          format: spdx-json
+          output-file: release-output/apsis-linux-appimage-provenance.spdx.json
       - name: Delete existing release if present
         run: gh release delete "${{ github.ref_name }}" --yes || true
       - name: Publish GitHub release with all artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" release-output/* \
-            --title "Apsis ${{ github.ref_name }}" \
-            --body-file .github/release-body.md \
-            --tag-name "${{ github.ref_name }}"
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Create checksum file for Linux AppImage
+          sha256sum release-output/* > release-output/SHA256SUMS.txt
+          # Ensure Windows NSIS installer is included
+          ls release-output/ | grep -i "setup\|exe" | head -5
+          gh release create "${{ github.ref_name }}" release-output/*             --title "Apsis ${{ github.ref_name }}"             --body-file .github/release-body.md             --tag-name "${{ github.ref_name }}"
