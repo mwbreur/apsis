@@ -2,7 +2,20 @@
 
 All notable changes to Apsis are documented here.
 
-## 0.0.10
+## 0.0.11
+
+### Fixed
+
+- The Console version badge now reflects the running app's actual version (Tauri runtime `getVersion()` with a build-time fallback) instead of a stale stamp — it no longer shows v0.0.8 when a newer release is installed (#60).
+- Dry-run on Windows no longer flashes a stray black console window: engine spawns use CREATE_NO_WINDOW so the console stays hidden behind the GUI (#63).
+
+### Changed
+
+- Console layout reworked per UX feedback: repository list and PR detail panes are user-resizable with widths persisted across sessions (localStorage), and a top nav bar replaces the fixed sidebar for primary navigation (#61, #62).
+
+### Added
+
+- Orbit-coverage additions from the audit: a repository review-config viewer and a pinned lint-tools viewer surfaced in the Console (#64).## 0.0.10
 
 ### Fixed
 
