@@ -123,6 +123,16 @@ jobs:
         with:
           name: apsis-windows-nsis
           path: release-output
+      - name: Regenerate checksum manifests from final published names
+        run: |
+          # Build jobs wrote SHA256SUMS against Tauri's raw bundle filenames, but
+          # actions/upload-artifact sanitizes names on publish (spaces become dots).
+          # Regenerate here, where release-output holds the exact bytes and names
+          # that ship, so user-side `sha256sum -c` always passes.
+          cd release-output
+          find . -maxdepth 1 \( -name '*.AppImage' -o -name '*.appimage' \) | sed 's|^\./||' | sort | xargs -r sha256sum > SHA256SUMS-linux.txt
+          find . -maxdepth 1 -name '*-setup.exe' | sed 's|^\./||' | sort | xargs -r sha256sum > SHA256SUMS-windows.txt
+          cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt
       - name: Generate source SBOM
         uses: anchore/sbom-action@v0
         with:
