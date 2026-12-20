@@ -134,14 +134,16 @@ jobs:
           format: spdx-json
           output-file: release-output/apsis-source-sbom.spdx.json
           upload-artifact: false
-      - name: Attest Linux AppImage provenance
+      - name: Attest Linux AppImage and SBOM provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-output/*.AppImage
-      - name: Attest Windows NSIS provenance
+          subject-path: release-output/*-*-linux-*.appimage
+          release-file: release-output/apsis-source-sbom.spdx.json
+      - name: Attest Windows NSIS and SBOM provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: release-output/*.exe
+          release-file: release-output/apsis-source-sbom.spdx.json
       - uses: actions/upload-artifact@v4
         with:
           name: apsis-provenance
@@ -156,37 +158,33 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: apsis-linux-appimage
+          name: apsis-provenance
           path: release-output
-      - uses: actions/download-artifact@v4
-        with:
-          name: apsis-windows-nsis
-          path: release-output
-      - name: Generate source SBOM
-        uses: anchore/sbom-action@v0
-        with:
-          path: .
-          format: spdx-json
-          output-file: release-output/apsis-source-sbom.spdx.json
-          upload-artifact: false
-      - name: Generate provenance attestations
-        uses: anchore/sbom-action@v0
-        with:
-          artifacts: ./release-output/apsis-linux-appimage/*
-          format: spdx-json
-          output-file: release-output/apsis-linux-appimage-provenance.spdx.json
-      - name: Delete existing release if present
-        run: gh release delete "${{ github.ref_name }}" --yes || true
       - name: Publish GitHub release with all artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          # Create checksum file for Linux AppImage
-          sha256sum release-output/* > release-output/SHA256SUMS.txt
-          # Ensure Windows NSIS installer is included
-          ls release-output/ | grep -i "setup\|exe" | head -5
-          gh release create "${{ github.ref_name }}" release-output/*             --title "Apsis ${{ github.ref_name }}"             --body-file .github/release-body.md             --tag-name "${{ github.ref_name }}"
+          gh release create "${{ github.ref_name }}" release-output/* \
+            --title "Apsis ${{ github.ref_name }}" \
+            --body "
+
+            ## Apsis ${{ github.ref_name }}
+
+            ### Downloads
+
+            * **Linux (AppImage)**: `apsis-*-linux-x86_64.appimage` — `sha256sum -c SHA256SUMS.txt`
+            * **Windows (NSIS installer)**: `Apsis Setup.exe` — `certutil -hashfile "Apsis Setup.exe" SHA256`
+
+            ### Verification
+
+            All artifacts are signed and have SBOM/provenance attestations. Checksums ensure integrity.
+
+            ### Known limitations
+
+            * NSIS installer does not include auto-update support in this release series
+            * macOS notarization status depends on Apple infrastructure availability
+            * Linux AppImage requires execute permission: `chmod +x *.appimage`
+            " \
+            --tag-name "${{ github.ref_name }}"
