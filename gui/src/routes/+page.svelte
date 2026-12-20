@@ -580,7 +580,7 @@
           {#if prSortBy === 'updated' || prSortBy === 'checks' || prSortBy === 'files'}
             <span class="small">{prSortDir === 'asc' ? '↑' : '↓'}</span>
           {/if}
-          {#if app.prsPages.hasNextPage}
+          {#if app.prPages.hasNextPage}
             <span class="small muted" data-testid="prs-loaded">{app.prs.length} loaded — more available</span>
             <button class="ghost small" disabled={app.prsLoadingMore} onclick={() => void app.loadMorePrs()}>
               {app.prsLoadingMore ? 'Loading…' : 'Load more pull requests'}

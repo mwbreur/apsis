@@ -288,8 +288,8 @@ struct ListRollup {
 
 /// The list query requests every lifecycle state (OPEN, CLOSED, MERGED) so the
 /// console can filter by open/closed/merged/draft client-side (issue #46).
-    fn list_prs_query() -> &'static str {
-        r#"
+fn list_prs_query() -> &'static str {
+    r#"
         query RepoPullRequests($owner: String!, $name: String!, $first: Int!, $after: String) {
           repository(owner: $owner, name: $name) {
             pullRequests(
