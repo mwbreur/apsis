@@ -3,7 +3,7 @@
 import os
 
 
-__version__ = "0.0.11"
+__version__ = "0.0.12"
 
 
 def apsis_env(name: str) -> str | None:
