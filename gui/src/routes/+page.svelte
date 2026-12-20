@@ -1,8 +1,9 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
+  import { getVersion } from '@tauri-apps/api/app';
   import { app } from '../lib/app.svelte';
-  import { timeAgo, type PrDto, type CheckState } from '../lib/api';
+  import { isTauri, timeAgo, type PrDto, type CheckState } from '../lib/api';
   import {
     filterPrs,
     sortPrs,
@@ -59,8 +60,108 @@
   let savedViews = $state<'needs-attention' | 'failing-checks' | 'drafts' | 'recently-updated'>('needs-attention');
   let viewTimestamp = $state<Date | null>(null);
   
+  // Version badge: the real app version from the Tauri runtime; the
+  // build-time fallback is baked in by Vite (vite.config.ts `define`).
+  let appVersion = $state('');
+
+  // Draggable, persisted workspace pane widths.
+  const PANES_KEY = 'apsis-pane-widths';
+  const REPOS_MIN = 200;
+  const REPOS_MAX = 560;
+  const DETAIL_MIN = 300;
+  const DETAIL_MAX = 640;
+  let paneRepos = $state(280);
+  let paneDetail = $state(400);
+
+  function clampWidth(value: number, min: number, max: number): number {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function loadPaneWidths(): void {
+    try {
+      const raw = localStorage.getItem(PANES_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { repos?: unknown; detail?: unknown };
+      if (typeof parsed.repos === 'number' && Number.isFinite(parsed.repos)) {
+        paneRepos = clampWidth(parsed.repos, REPOS_MIN, REPOS_MAX);
+      }
+      if (typeof parsed.detail === 'number' && Number.isFinite(parsed.detail)) {
+        paneDetail = clampWidth(parsed.detail, DETAIL_MIN, DETAIL_MAX);
+      }
+    } catch {
+      // Corrupt or unavailable storage: keep the defaults.
+    }
+  }
+
+  function savePaneWidths(): void {
+    try {
+      localStorage.setItem(PANES_KEY, JSON.stringify({ repos: paneRepos, detail: paneDetail }));
+    } catch {
+      // Storage unavailable: widths stay session-only.
+    }
+  }
+
+  function startPaneDrag(which: 'repos' | 'detail', e: PointerEvent): void {
+    e.preventDefault();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startWidth = which === 'repos' ? paneRepos : paneDetail;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (which === 'repos') {
+        paneRepos = clampWidth(startWidth + dx, REPOS_MIN, REPOS_MAX);
+      } else {
+        paneDetail = clampWidth(startWidth - dx, DETAIL_MIN, Math.min(DETAIL_MAX, window.innerWidth * 0.5));
+      }
+    };
+    const end = (ev: PointerEvent) => {
+      target.releasePointerCapture(ev.pointerId);
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', end);
+      target.removeEventListener('pointercancel', end);
+      savePaneWidths();
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
+  }
+
+  function paneDragKey(which: 'repos' | 'detail', e: KeyboardEvent): void {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const step = e.shiftKey ? 48 : 16;
+    const delta = e.key === 'ArrowLeft' ? -step : step;
+    if (which === 'repos') {
+      paneRepos = clampWidth(paneRepos + delta, REPOS_MIN, REPOS_MAX);
+    } else {
+      paneDetail = clampWidth(paneDetail - delta, DETAIL_MIN, DETAIL_MAX);
+    }
+    savePaneWidths();
+  }
+
+  function buildTimeVersion(): string {
+    return typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? `v${__APP_VERSION__}` : 'vdev';
+  }
+
+  function initVersion(): void {
+    if (isTauri()) {
+      getVersion()
+        .then((version) => {
+          appVersion = `v${version}`;
+        })
+        .catch(() => {
+          appVersion = buildTimeVersion();
+        });
+    } else {
+      appVersion = buildTimeVersion();
+    }
+  }
+
   onMount(() => {
     void app.init();
+    loadPaneWidths();
+    initVersion();
     // Restore saved view from localStorage
     const stored = localStorage.getItem(VIEWS_KEY);
     const validViews: readonly string[] = ['needs-attention', 'failing-checks', 'drafts', 'recently-updated'];
@@ -222,9 +323,28 @@
     <div class="brand">
       <img class="logo" src="/logo.png" alt="Apsis" />
       <div>
-        <span>Apsis Console</span>
+        <span class="brand-title">Apsis Console <span class="version-badge" data-testid="app-version" title="Apsis Console version">{appVersion}</span></span>
       </div>
     </div>
+    <nav class="topnav" aria-label="Primary">
+      {#each app.navItems as item (item.id)}
+        <button
+          class="topnav-item"
+          class:active={app.navSelected === item.id}
+          aria-current={app.navSelected === item.id ? 'page' : undefined}
+          onclick={() => {
+            app.navSelected = item.id as typeof app.navSelected;
+            if (item.id === 'overview') app.loadOverview();
+            if (item.id === 'overview' || item.id === 'review' || item.id === 'policies') {
+              window.scrollTo({ top: 0 });
+            }
+          }}
+        >
+          <span class="topnav-icon" aria-hidden="true">{item.icon}</span>
+          <span class="topnav-label">{item.label}</span>
+        </button>
+      {/each}
+    </nav>
     
     <div class="account">
       {#if app.account}
@@ -243,33 +363,6 @@
     </div>
   </header>
 
-    <!-- Navigation sidebar -->
-    <aside class="nav-sidebar">
-      <div class="nav-header">
-        <h2>Apsis Console</h2>
-        <span class="nav-subtitle">v0.0.8</span>
-      </div>
-      <nav>
-        <ul class="nav-list">
-          {#each app.navItems as item (item.id)}
-              <li class="nav-item {app.navSelected === item.id ? 'active' : ''}">
-                <a
-                  class="nav-link"
-                  onclick={() => {
-                    app.navSelected = item.id as typeof app.navSelected;
-                    if (item.id === 'overview') app.loadOverview();
-                  }}
-                >{item.label}</a>
-            </li>
-          {/each}
-        </ul>
-      </nav>
-      {#if app.navItems.length > 0}
-        <div class="nav-footer" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted);">
-          <span>Ready • {app.account?.login ?? 'not signed in'}</span>
-        </div>
-      {/if}
-    </aside>
 
 
   {#if app.navSelected === 'overview' && app.account}
@@ -511,33 +604,37 @@
       </section>
     </main>
   {:else}
-    <main class="workspace" class:with-detail={app.selectedNumber !== null}>
+    <main
+      class="workspace"
+      class:with-detail={app.selectedNumber !== null}
+      style="--w-repos: {paneRepos}px; --w-detail: {paneDetail}px"
+    >
       <aside class="repos">
         <div class="panel-head">
           <h2>Repositories</h2>
           <span class="count">{app.repos.length}</span>
-          
-            <div style="margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-              <input
-                class="search small"
-                placeholder="Search repositories…"
-                value={app.repoQuery}
-                oninput={(e) => queueRepoQuery((e.target as HTMLInputElement).value)}
-              />
-            <select class="search small" onchange={($event) => setRepoFilter(($event.target as HTMLSelectElement).value as 'all' | 'private' | 'public')}>
-              <option value="all">All repositories</option>
-              <option value="private">Private only</option>
-              <option value="public">Public only</option>
-            </select>
-            <select class="search small" onchange={($event) => setRepoSortBy(($event.target as HTMLSelectElement).value as RepoSortKey)}>
-              <option value="updated">Sort by recently updated</option>
-              <option value="oldest">Sort by least recently updated</option>
-              <option value="stars">Sort by stars</option>
-              <option value="name">Sort by name</option>
-            </select>
-            <span class="small">{repoSortDir === 'asc' ? '↑' : '↓'}</span>
-          </div>
-          
+        </div>
+        <div class="repos-controls">
+          <input
+            class="search small"
+            placeholder="Search repositories…"
+            value={app.repoQuery}
+            oninput={(e) => queueRepoQuery((e.target as HTMLInputElement).value)}
+          />
+          <select class="search small" aria-label="Filter by visibility" onchange={($event) => setRepoFilter(($event.target as HTMLSelectElement).value as 'all' | 'private' | 'public')}>
+            <option value="all">All repositories</option>
+            <option value="private">Private only</option>
+            <option value="public">Public only</option>
+          </select>
+          <select class="search small" aria-label="Sort repositories" onchange={($event) => setRepoSortBy(($event.target as HTMLSelectElement).value as RepoSortKey)}>
+            <option value="updated">Sort by recently updated</option>
+            <option value="oldest">Sort by least recently updated</option>
+            <option value="stars">Sort by stars</option>
+            <option value="name">Sort by name</option>
+          </select>
+          <span class="small sort-dir" title="Sort direction">{repoSortDir === 'asc' ? '↑' : '↓'}</span>
+        </div>
+        <div class="repo-scroll">
           {#if app.repos.length === 0 && !app.busy}
             <p class="muted small">No repositories match that filter.</p>
           {/if}
@@ -559,26 +656,38 @@
                   {#if repo.description}<span class="repo-desc">{repo.description}</span>{/if}
                 </button>
               {/each}
-              
-              <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px; justify-content: space-between;">
-                <span class="small muted" data-testid="repos-loaded">{app.repos.length} loaded{app.repoPages.hasNextPage ? ' — more available' : ''}</span>
-                {#if app.repoPages.hasNextPage}
-                  <button class="ghost small" disabled={app.reposLoadingMore} onclick={() => void moreRepos()}>
-                    {app.reposLoadingMore ? 'Loading…' : 'Load more repositories'}
-                  </button>
-                {/if}
-              </div>
-              {#if totalPages > 1}
-                <div class="pagination" style="margin-top: 10px; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px;">
-                  <button class="ghost small" onclick={prevPage} disabled={reposPage <= 1}>← Prev</button>
-                  <span>{reposPage} of {totalPages}</span>
-                  <button class="ghost small" onclick={nextPage} disabled={reposPage >= totalPages}>Next →</button>
-                </div>
-              {/if}
+            </div>
+          {/if}
+        </div>
+        <div class="repos-footer">
+          <div class="repos-footer-row">
+            <span class="small muted" data-testid="repos-loaded">{app.repos.length} loaded{app.repoPages.hasNextPage ? ' — more available' : ''}</span>
+            {#if app.repoPages.hasNextPage}
+              <button class="ghost small" disabled={app.reposLoadingMore} onclick={() => void moreRepos()}>
+                {app.reposLoadingMore ? 'Loading…' : 'Load more repositories'}
+              </button>
+            {/if}
+          </div>
+          {#if totalPages > 1}
+            <div class="pagination">
+              <button class="ghost small" onclick={prevPage} disabled={reposPage <= 1}>← Prev</button>
+              <span>{reposPage} of {totalPages}</span>
+              <button class="ghost small" onclick={nextPage} disabled={reposPage >= totalPages}>Next →</button>
             </div>
           {/if}
         </div>
       </aside>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="splitter repos-splitter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize repositories pane"
+        tabindex="0"
+        onpointerdown={(e) => startPaneDrag('repos', e)}
+        onkeydown={(e) => paneDragKey('repos', e)}
+      ></div>
       
       <section class="prs">
         <div class="panel-head row">
@@ -597,7 +706,7 @@
             </button>
           </div>
         </div>
-        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px;">
+        <div class="prs-controls">
           <select class="search small" onchange={($event) => setPrFilter(($event.target as HTMLSelectElement).value as PrFilter)}>
             <option value="open">Open pull requests</option>
             <option value="closed">Closed pull requests</option>
@@ -676,7 +785,7 @@
           </div>
           
           {#if app.prs.length > (prsPage - 1) * perPage + perPage}
-            <div class="pagination" style="margin-top: 8px; display: flex; justify-content: space-between; color: var(--muted); font-size: 11px;">
+            <div class="pagination">
               <button class="ghost small" onclick={() => prsPage > 1 ? prsPage-- : null}>← Prev</button>
               <span>{prsPage} of {Math.ceil((app.prs.length || 0) / perPage)}</span>
               <button class="ghost small" onclick={() => prsPage++}>Next →</button>
@@ -686,6 +795,17 @@
       </section>
       
       {#if app.selectedNumber !== null}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="splitter detail-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize detail pane"
+          tabindex="0"
+          onpointerdown={(e) => startPaneDrag('detail', e)}
+          onkeydown={(e) => paneDragKey('detail', e)}
+        ></div>
         <aside class="detail">
           {#if app.detailLoading}
             <div class="panel-head"><h2>Pull request</h2></div>
@@ -1085,6 +1205,74 @@
     color: var(--muted);
   }
   
+  .brand .brand-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+    display: inline-flex;
+    align-items: center;
+  }
+  
+  .brand .version-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  
+  .topnav {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  
+  .topnav::-webkit-scrollbar {
+    display: none;
+  }
+  
+  .topnav-item {
+    all: unset;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  
+  .topnav-item:hover {
+    background: var(--panel);
+    color: var(--fg);
+  }
+  
+  .topnav-item.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  
+  .topnav-item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  
+  .topnav-icon {
+    font-size: 13px;
+    line-height: 1;
+  }
+  
   .account {
     display: flex;
     align-items: center;
@@ -1122,12 +1310,42 @@
   .workspace {
     flex: 1;
     display: grid;
-    grid-template-columns: 282px minmax(0, 1fr);
+    grid-template-columns: var(--w-repos, 280px) 6px minmax(0, 1fr);
     min-height: 0;
   }
   
+  .splitter {
+    cursor: col-resize;
+    background: transparent;
+    border: none;
+    padding: 0;
+    position: relative;
+    touch-action: none;
+  }
+  
+  .splitter::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    right: 2px;
+    background: transparent;
+    transition: background 120ms ease;
+  }
+  
+  .splitter:hover::after,
+  .splitter:focus-visible::after {
+    background: color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  
+  .splitter:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  
   .workspace.with-detail {
-    grid-template-columns: 282px minmax(0, 1fr) 390px;
+    grid-template-columns: var(--w-repos, 280px) 6px minmax(0, 1fr) 6px var(--w-detail, 400px);
   }
   
   .repos,
@@ -1141,8 +1359,48 @@
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    padding: 14px 12px;
+    padding: 14px 12px 10px;
     gap: 10px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  
+  .repos-controls {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  
+  .sort-dir {
+    min-width: 14px;
+    text-align: center;
+  }
+  
+  .repo-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-right: 2px;
+  }
+  
+  .repos-footer {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+  
+  .repos-footer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
   }
   
   .prs {
@@ -1215,12 +1473,28 @@
     border-color: var(--accent);
   }
   
+  .prs-controls {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 0 16px 8px;
+  }
+  
+  .pagination {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  
   .repo-list {
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding-right: 2px;
   }
   
   .repo {
@@ -1858,13 +2132,6 @@
     letter-spacing: 0.04em;
   }
   
-  .workspace {
-    grid-template-columns: 238px minmax(0, 1fr) 360px;
-  }
-  
-  .workspace.with-detail {
-    grid-template-columns: 238px minmax(0, 1fr) 360px;
-  }
   
   .repos,
   .prs,
@@ -2025,39 +2292,45 @@
   
   @media (max-width: 1100px) {
     .workspace.with-detail {
-      grid-template-columns: 240px minmax(0, 1fr);
+      grid-template-columns: var(--w-repos, 240px) 6px minmax(0, 1fr);
     }
-    .detail {
+    .detail,
+    .detail-splitter {
       display: none;
     }
   }
   
   @media (max-width: 960px) {
     .workspace {
-      grid-template-columns: 240px minmax(0, 1fr);
+      grid-template-columns: var(--w-repos, 240px) 6px minmax(0, 1fr);
     }
     .workspace.with-detail {
-      grid-template-columns: 240px minmax(0, 1fr);
+      grid-template-columns: var(--w-repos, 240px) 6px minmax(0, 1fr);
     }
-    .detail {
+    .detail,
+    .detail-splitter {
       display: none;
     }
     .repos .repo-desc {
       display: none;
     }
+    .topnav-label {
+      display: none;
+    }
+    .topnav-item {
+      padding: 7px 8px;
+    }
   }
   
   @media (max-width: 800px) {
-    .workspace {
-      grid-template-columns: 1fr;
-    }
+    .workspace,
     .workspace.with-detail {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
-    .detail {
-      display: none;
-    }
-    .repos {
+    .repos,
+    .repos-splitter,
+    .detail,
+    .detail-splitter {
       display: none;
     }
     .prs {
@@ -2066,10 +2339,12 @@
   }
   
   @media (max-width: 760px) {
-    .workspace {
-      grid-template-columns: 1fr;
+    .workspace,
+    .workspace.with-detail {
+      grid-template-columns: minmax(0, 1fr);
     }
-    .repos {
+    .repos,
+    .repos-splitter {
       display: none;
     }
   }

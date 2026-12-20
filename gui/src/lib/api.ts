@@ -255,7 +255,18 @@ export const api = {
     engineArgs: string[],
     llm: LlmSettings,
     runId: string
-  ) => invoke<RunOutputDto>('sweep', { repo, limit, workspace, engine, engineArgs, llm, runId })
+  ) => invoke<RunOutputDto>('sweep', { repo, limit, workspace, engine, engineArgs, llm, runId }),
+  repoConfig: (
+    engine: string,
+    engineArgs: string[],
+    repo: string,
+    branch: string
+  ) => invoke<RunOutputDto>('repo_config', { engine, engineArgs, repo, branch }),
+  repoPins: (
+    engine: string,
+    engineArgs: string[],
+    workspace: string | null
+  ) => invoke<RunOutputDto>('repo_pins', { engine, engineArgs, workspace })
 };
 
 export function errorMessage(err: unknown): string {

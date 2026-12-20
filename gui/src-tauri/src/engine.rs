@@ -551,6 +551,31 @@ fn llm_check_args(engine_args: &[String]) -> Vec<String> {
     args
 }
 
+/// Issue #64 — build the argv for the engine's `config --repo OWNER/REPO --ref BRANCH`,
+/// which fetches and merges the repository's review config from GitHub.
+pub fn repo_config_args(engine_args: &[String], repo: &str, branch: &str) -> Vec<String> {
+    let mut args: Vec<String> = engine_args.to_vec();
+    args.push("config".into());
+    args.push("--repo".into());
+    args.push(repo.to_string());
+    args.push("--ref".into());
+    args.push(branch.to_string());
+    args
+}
+
+/// Issue #64 — build the argv for the engine's `pins --workspace PATH`, which prints
+/// the pip specs for the repository's pinned lint tools. `--workspace` is a global
+/// flag, so it must precede the subcommand.
+pub fn pins_args(engine_args: &[String], workspace: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = engine_args.to_vec();
+    if let Some(workspace) = workspace.map(str::trim).filter(|w| !w.is_empty()) {
+        args.push("--workspace".into());
+        args.push(workspace.to_string());
+    }
+    args.push("pins".into());
+    args
+}
+
 #[tauri::command]
 pub async fn dry_run_review(
     args: DryRunArgs,
@@ -717,6 +742,55 @@ pub async fn resolve_policy(
         args.push(format!("--source={}", spec.trim()));
     }
     run_engine_command(engine, args, &LlmSettings::default(), Some(token), None).await
+}
+
+/// Issue #64 — read the repository's merged review config through the engine's
+/// `config --repo OWNER/REPO --ref BRANCH`, so the Console can show the effective
+/// config a repo actually uses (its checked-in file merged over the defaults).
+pub async fn repo_config(
+    engine: &str,
+    engine_args: &[String],
+    repo: &str,
+    branch: &str,
+    token: &str,
+) -> Result<RunOutputDto, String> {
+    if engine.trim().is_empty() {
+        return Err("Enter the engine command, for example apsis.".into());
+    }
+    if repo.trim().is_empty() {
+        return Err("Repository is empty.".into());
+    }
+    if branch.trim().is_empty() {
+        return Err("Branch is empty.".into());
+    }
+    run_engine_command(
+        engine,
+        repo_config_args(engine_args, repo, branch),
+        &LlmSettings::default(),
+        Some(token),
+        None,
+    )
+    .await
+}
+
+/// Issue #64 — print the repository's pinned lint-tool pip specs through the engine's
+/// `pins --workspace PATH`. This reads local files only, so no token is required.
+pub async fn repo_pins(
+    engine: &str,
+    engine_args: &[String],
+    workspace: Option<&str>,
+) -> Result<RunOutputDto, String> {
+    if engine.trim().is_empty() {
+        return Err("Enter the engine command, for example apsis.".into());
+    }
+    run_engine_command(
+        engine,
+        pins_args(engine_args, workspace),
+        &LlmSettings::default(),
+        None,
+        None,
+    )
+    .await
 }
 
 pub fn resolve_engine(command: &str) -> Result<String, String> {
@@ -1165,6 +1239,11 @@ async fn run_engine_command(
     }
 
     let mut command = tokio::process::Command::new(&engine);
+    #[cfg(windows)]
+    // Issue #63: the engine is a console-subsystem executable. Without
+    // CREATE_NO_WINDOW, Windows allocates a fresh console for it, so GUI
+    // users see a stray black window (empty because output is piped).
+    command.creation_flags(0x08000000);
     apply_env_allowlist(&mut command);
     command.args(args);
     if let Some(token) = token {
@@ -1292,6 +1371,33 @@ mod tests {
             dry_run_args(&[], "o/r", 1, Some("   ")),
             ["--dry-run", "review", "o/r", "1"]
         );
+    }
+
+    #[test]
+    fn repo_config_args_wire_repo_and_ref() {
+        // Issue #64: the viewer fetches the repo's merged config from GitHub.
+        assert_eq!(
+            repo_config_args(&[], "itsflownium/orbit", "main"),
+            ["config", "--repo", "itsflownium/orbit", "--ref", "main"]
+        );
+        // Extra engine args are preserved ahead of the subcommand.
+        assert_eq!(
+            repo_config_args(&["--json".to_string()], "o/r", "dev"),
+            ["--json", "config", "--repo", "o/r", "--ref", "dev"]
+        );
+    }
+
+    #[test]
+    fn pins_args_puts_workspace_before_subcommand() {
+        // `--workspace` is a global flag, so it must precede `pins`.
+        assert_eq!(
+            pins_args(&[], Some("/tmp/ws")),
+            ["--workspace", "/tmp/ws", "pins"]
+        );
+        // No workspace → just `pins`.
+        assert_eq!(pins_args(&[], None), ["pins"]);
+        // Blank workspace is ignored.
+        assert_eq!(pins_args(&[], Some("   ")), ["pins"]);
     }
 
     #[cfg(windows)]

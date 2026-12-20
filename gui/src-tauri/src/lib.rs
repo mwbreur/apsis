@@ -750,6 +750,34 @@ async fn resolve_trusted_policy(
         .map_err(|err| format!("policy-resolve returned invalid JSON: {err}"))
 }
 
+/// Issue #64 — show the repository's merged review config via the engine's
+/// `config --repo OWNER/REPO --ref BRANCH`, so users can see the effective config
+/// a repo actually uses without leaving the Console.
+#[tauri::command]
+async fn repo_config(
+    state: State<'_, AppState>,
+    engine: String,
+    engine_args: Vec<String>,
+    repo: String,
+    branch: String,
+) -> Result<engine::RunOutputDto, String> {
+    let token = token_from_state(&state)
+        .await?
+        .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
+    engine::repo_config(&engine, &engine_args, &repo, &branch, &token).await
+}
+
+/// Issue #64 — print the repository's pinned lint-tool pip specs via the engine's
+/// `pins --workspace`. This reads local files only, so no sign-in is required.
+#[tauri::command]
+async fn repo_pins(
+    engine: String,
+    engine_args: Vec<String>,
+    workspace: Option<String>,
+) -> Result<engine::RunOutputDto, String> {
+    engine::repo_pins(&engine, &engine_args, workspace.as_deref()).await
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::new())
@@ -776,6 +804,8 @@ pub fn run() {
             test_llm_connection,
             sweep,
             dry_run,
+            repo_config,
+            repo_pins,
             engine::cancel_engine_run_command
         ])
         .run(tauri::generate_context!())
