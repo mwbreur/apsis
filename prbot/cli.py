@@ -442,6 +442,13 @@ def build_parser() -> argparse.ArgumentParser:
     ae.add_argument("source")
     ae.add_argument("destination")
     ae.add_argument("--format", choices=("json", "csv"), required=True)
+    ae.add_argument("--as", dest="principal", metavar="ACTOR[:ROLE]", default=None,
+                    help="assert a principal for RBAC-gated export (role defaults to auditor); "
+                         "required when PRBOT_RBAC_ENFORCE=1")
+
+    av = sub.add_parser("audit-verify", help="verify audit chain tamper-evidence")
+    av.add_argument("--rbac-log", help="RBAC privileged-action hash chain to verify")
+    av.add_argument("--events-log", help="review event JSONL log to re-parse and validate")
 
     r = sub.add_parser("review", help="review one PR")
     r.add_argument("repo")
@@ -494,6 +501,59 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _audit_export_authorization(args) -> int | None:
+    """RBAC gate for audit export (issue #54). Returns an exit code, or None to proceed."""
+    from .rbac import AuthorizationError, Principal, Role, authorize
+
+    if not getattr(args, "principal", None):
+        if os.environ.get("PRBOT_RBAC_ENFORCE") == "1":
+            log.error("audit export is RBAC-enforced; re-run with --as ACTOR[:ROLE] asserted by "
+                      "the trusted control plane (APSIS_ASSERTION_SOURCE=trusted-service, set by "
+                      "the wrapper after server-side identity/role checks)")
+            return 2
+        log.warning("RBAC not enforced (standalone mode): the export is redacted but not role-checked")
+        return None
+    actor, _, role_name = args.principal.partition(":")
+    try:
+        principal = Principal(actor=actor.strip(),
+                              role=Role(role_name.strip() or Role.AUDITOR.value),
+                              source=os.environ.get("APSIS_ASSERTION_SOURCE", "local-cli"))
+        authorize(principal, "export_audit")
+    except (ValueError, AuthorizationError) as exc:
+        log.error("%s", exc)
+        return 2
+    return None
+
+
+def cmd_audit_verify(args) -> int:
+    """Verify tamper-evidence of the audit logs (issue #54). Non-zero on any break."""
+    from .audit import read_events
+    from .rbac import verify_chain
+
+    rc = 0
+    checked = 0
+    if args.rbac_log:
+        try:
+            records = verify_chain(args.rbac_log)
+            print(f"rbac chain OK: {len(records)} record(s)")
+            checked += 1
+        except (ValueError, OSError) as exc:
+            log.error("rbac chain FAILED: %s", exc)
+            rc = 2
+    if args.events_log:
+        try:
+            events = read_events(args.events_log)
+            print(f"review event log OK: {len(events)} record(s)")
+            checked += 1
+        except (ValueError, OSError) as exc:
+            log.error("review event log FAILED: %s", exc)
+            rc = 2
+    if not checked:
+        log.error("nothing to verify; pass --rbac-log and/or --events-log")
+        return 2
+    return rc
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -502,9 +562,14 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     if args.cmd == "audit-export":
+        denied = _audit_export_authorization(args)
+        if denied is not None:
+            return denied
         count = export_events(args.source, args.destination, args.format)
         print(f"exported {count} audit event(s) to {args.destination}")
         return 0
+    if args.cmd == "audit-verify":
+        return cmd_audit_verify(args)
     if args.cmd == "llm-check":
         return cmd_llm_check(args)
     if args.cmd == "config":

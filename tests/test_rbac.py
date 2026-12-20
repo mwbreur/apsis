@@ -137,3 +137,83 @@ def test_policy_revision_roundtrip_in_record(tmp_path):
                                         target="org.yml", policy_revision=revision))
     record = read_chain(log)[0]
     assert record["policy_revision"] == revision
+
+# ---------------------------------------------------------------------------
+# CLI surface (issue #54): audit-export RBAC gate + audit-verify
+# ---------------------------------------------------------------------------
+
+def _events_log(tmp_path):
+    from prbot.audit import append_event, make_event
+
+    path = tmp_path / "events.jsonl"
+    for number in (1, 2):
+        append_event(path, make_event("acme/widget", number, f"c{number}", {"status": "success"}, "0.0.9"))
+    return path
+
+
+def test_cli_audit_export_standalone_is_redacted_but_unenforced(monkeypatch, tmp_path):
+    from prbot.audit import FIELDS
+    from prbot.cli import main
+
+    monkeypatch.delenv("PRBOT_RBAC_ENFORCE", raising=False)
+    monkeypatch.delenv("APSIS_ASSERTION_SOURCE", raising=False)
+    dest = tmp_path / "out.json"
+    assert main(["audit-export", str(_events_log(tmp_path)), str(dest), "--format", "json"]) == 0
+    rows = json.loads(dest.read_text())
+    assert len(rows) == 2
+    assert set(rows[0]) <= set(FIELDS)  # redaction allow-list only
+
+
+def test_cli_audit_export_local_assertion_fails_closed(monkeypatch, tmp_path):
+    from prbot.cli import main
+
+    monkeypatch.delenv("APSIS_ASSERTION_SOURCE", raising=False)
+    dest = tmp_path / "out.json"
+    rc = main(["audit-export", str(_events_log(tmp_path)), str(dest),
+               "--format", "json", "--as", "alice:auditor"])
+    assert rc == 2  # a local-cli assertion cannot authorize, enforced or not
+
+
+def test_cli_audit_export_enforced_requires_trusted_assertion(monkeypatch, tmp_path):
+    from prbot.cli import main
+
+    log = _events_log(tmp_path)
+    dest = tmp_path / "out.json"
+    monkeypatch.setenv("PRBOT_RBAC_ENFORCE", "1")
+    assert main(["audit-export", str(log), str(dest), "--format", "json"]) == 2  # no principal
+    monkeypatch.delenv("APSIS_ASSERTION_SOURCE", raising=False)
+    assert main(["audit-export", str(log), str(dest), "--format", "json", "--as", "alice:auditor"]) == 2
+    monkeypatch.setenv("APSIS_ASSERTION_SOURCE", "trusted-service")
+    assert main(["audit-export", str(log), str(dest), "--format", "json", "--as", "alice:viewer"]) == 2
+    assert main(["audit-export", str(log), str(dest), "--format", "json", "--as", "alice:auditor"]) == 0
+    rows = json.loads(dest.read_text())
+    assert len(rows) == 2 and rows[0]["event_id"]
+
+
+def test_cli_audit_verify_detects_tampering(monkeypatch, tmp_path):
+    from prbot.cli import main
+    from prbot.rbac import append_audit, make_audit_record
+
+    chain = tmp_path / "rbac.jsonl"
+    for _ in range(2):
+        append_audit(chain, make_audit_record("export_audit", actor="alice", role="auditor", target="log"))
+    assert main(["audit-verify", "--rbac-log", str(chain)]) == 0
+
+    lines = chain.read_text().splitlines()
+    tampered = json.loads(lines[1])
+    tampered["actor"] = "mallory"
+    lines[1] = json.dumps(tampered, sort_keys=True)
+    chain.write_text("\n".join(lines) + "\n")
+    assert main(["audit-verify", "--rbac-log", str(chain)]) == 2
+
+    assert main(["audit-verify"]) == 2  # nothing to verify -> usage error
+
+
+def test_cli_audit_verify_events_log(monkeypatch, tmp_path):
+    from prbot.cli import main
+
+    log = _events_log(tmp_path)
+    assert main(["audit-verify", "--events-log", str(log)]) == 0
+    with log.open("a") as handle:
+        handle.write('{"not": "valid"}\n')
+    assert main(["audit-verify", "--events-log", str(log)]) == 2

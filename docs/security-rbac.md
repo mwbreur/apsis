@@ -77,9 +77,18 @@ The standalone GitHub Action and Console keep working without a control plane:
 deterministic checks, local policy files and read-only review remain available;
 only the privileged actions above are unavailable in that mode.
 
-## What still requires implementation (tracked in issue #54)
+## CLI surface (implemented)
 
-* CLI surface exposing role-checked audit export and chain verification
-  (`apsis audit verify|export --as <principal>`), wired to `prbot/rbac.py`.
-* Recording of policy revision + RBAC actor into review audit events via the
-  runner (ties into issue #53's revision pinning).
+* `apsis audit-export [--as ACTOR[:ROLE]]` — redacted export (allow-listed fields only). When
+  `PRBOT_RBAC_ENFORCE=1`, an `--as ACTOR[:ROLE]` assertion is required and must come from the
+  trusted control plane: the wrapper sets `APSIS_ASSERTION_SOURCE=trusted-service` after
+  server-side identity/role checks. A local CLI assertion (`local-cli`) fails closed, and a role
+  without `export_audit` (e.g. viewer) is refused even with a trusted source. Without the
+  enforcement flag, standalone stays usable: the export is redacted but logged as not
+  role-checked.
+* `apsis audit-verify --rbac-log PATH [--events-log PATH]` — verifies the RBAC hash chain
+  (mutation/deletion/reorder/forge detection) and re-parses + validates the review event JSONL;
+  exits non-zero on any break.
+* Review events carry the policy revision that judged them (`policy` field via the runner, ties
+  into issue #53's revision pinning); privileged RBAC actions ride the chained audit log with
+  actor + role + revision recorded per record.
