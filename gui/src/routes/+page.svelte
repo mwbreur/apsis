@@ -3,6 +3,16 @@
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { timeAgo, type PrDto, type CheckState } from '../lib/api';
+  import {
+    filterPrs,
+    sortPrs,
+    sortRepos,
+    prStateOf,
+    type PrFilter,
+    type PrSortKey,
+    type RepoSortKey,
+    type SortDir
+  } from '../lib/listing';
   
   let token = $state('');
   let githubAppClientId = $state('');
@@ -16,9 +26,13 @@
   
   // Filter/sort state
   let repoFilter = $state<'all' | 'private' | 'public'>('all');
-  let prFilter = $state<'open' | 'closed' | 'merged' | 'draft'>('open');
-  let sortBy = $state<'updated' | 'oldest' | 'checks' | 'files'>('updated');
-  let sortDir = $state<'asc' | 'desc'>('desc');
+  let prFilter = $state<PrFilter>('open');
+  // Repository and PR sorting are deliberately separate state: choosing a
+  // repository sort must not change the pull-request order, or vice versa.
+  let repoSortBy = $state<RepoSortKey>('updated');
+  let repoSortDir = $state<SortDir>('desc');
+  let prSortBy = $state<PrSortKey>('updated');
+  let prSortDir = $state<SortDir>('desc');
   
   // Saved views persistence
   const VIEWS_KEY = 'apsis-saved-views';
@@ -71,33 +85,9 @@
     }
     
     // Apply sort
-    filtered.sort((a, b) => {
-      let aVal: any, bVal: any;
-      switch (sortBy) {
-        case 'updated':
-          aVal = new Date(a.updatedAt).getTime();
-          bVal = new Date(b.updatedAt).getTime();
-          break;
-        case 'oldest':
-          aVal = new Date(a.updatedAt).getTime();
-          bVal = new Date(b.updatedAt).getTime();
-          break;
-        case 'checks':
-          // Repos don't have check state — fall back to stars
-          aVal = a.stars;
-          bVal = b.stars;
-          break;
-        case 'files':
-          // Repos don't have changedFiles — fall back to updated
-          aVal = new Date(a.updatedAt).getTime();
-          bVal = new Date(b.updatedAt).getTime();
-          break;
-      }
-      if (sortDir === 'desc') {
-        const tmp = aVal; aVal = bVal; bVal = tmp;
-      }
-      return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
-    });
+    // Repositories carry only name/stars/updatedAt — every offered key is one
+    // of those real fields (issue #46: no silent fallbacks for checks/files).
+    filtered = sortRepos(filtered, repoSortBy, repoSortDir);
     
     // Apply pagination
     const start = (reposPage - 1) * perPage;
@@ -108,50 +98,15 @@
   // Compute filtered PRs for selected repo
   function filteredPrs() {
     if (!app.selectedRepo) return [];
-    const all = app.prs || [];
-    let filtered = all.filter(
-      pr =>
-        app.selectedRepo &&
-        (pr.baseRef?.startsWith(app.selectedRepo.split('/')[0] ?? '') ||
-          pr.headRef?.includes(app.selectedRepo.split('/')[1] ?? '') ||
-          true),
-    );
+    let filtered = app.prs || [];
     
     // Apply PR filter
-    if (prFilter === 'closed') {
-      filtered = filtered.filter(pr => pr.mergeable === null);
-    } else if (prFilter === 'merged') {
-      filtered = filtered.filter(pr => pr.mergeable === true);
-    } else if (prFilter === 'draft') {
-      filtered = filtered.filter(pr => pr.draft);
-    }
+    // Filters key off the PR lifecycle state, never `mergeable`: a mergeable
+    // open PR is open, not merged (issue #46).
+    filtered = filterPrs(filtered, prFilter);
     
     // Apply sort
-    filtered.sort((a, b) => {
-      let aVal: any, bVal: any;
-      switch (sortBy) {
-        case 'updated':
-          aVal = new Date(a.updatedAt).getTime();
-          bVal = new Date(b.updatedAt).getTime();
-          break;
-        case 'oldest':
-          aVal = new Date(a.updatedAt).getTime();
-          bVal = new Date(b.updatedAt).getTime();
-          break;
-        case 'checks':
-          aVal = (a.checks || 'pending').localeCompare(b.checks || 'pending');
-          bVal = (b.checks || 'pending').localeCompare(a.checks || 'pending');
-          break;
-        case 'files':
-          aVal = a.changedFiles ?? 0;
-          bVal = b.changedFiles ?? 0;
-          break;
-      }
-      if (sortDir === 'desc') {
-        const tmp = aVal; aVal = bVal; bVal = tmp;
-      }
-      return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
-    });
+    filtered = sortPrs(filtered, prSortBy, prSortDir);
     
     // Apply pagination
     const start = (prsPage - 1) * perPage;
@@ -214,18 +169,15 @@
     loadPrs();
   }
   
-  function setSortBy(s: typeof sortBy): void {
+  function setRepoSortBy(s: RepoSortKey): void {
     // Cycle direction if same sort
-    if (sortBy === s) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
-    else { sortBy = s; sortDir = 'desc'; }
-    if (app.selectedRepo) loadPrs();
-    else loadRepos();
+    if (repoSortBy === s) repoSortDir = repoSortDir === 'asc' ? 'desc' : 'asc';
+    else { repoSortBy = s; repoSortDir = 'desc'; }
   }
-  
-  function setPrSortBy(s: typeof sortBy): void {
-    if (sortBy === s) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
-    else { sortBy = s; sortDir = 'desc'; }
-    loadPrs();
+
+  function setPrSortBy(s: PrSortKey): void {
+    if (prSortBy === s) prSortDir = prSortDir === 'asc' ? 'desc' : 'asc';
+    else { prSortBy = s; prSortDir = 'desc'; }
   }
   
   function setView(v: typeof savedViews): void {
@@ -493,13 +445,13 @@
               <option value="private">Private only</option>
               <option value="public">Public only</option>
             </select>
-            <select class="search small" onchange={($event) => setSortBy(($event.target as HTMLSelectElement).value as 'updated' | 'oldest' | 'checks' | 'files')}>
+            <select class="search small" onchange={($event) => setRepoSortBy(($event.target as HTMLSelectElement).value as RepoSortKey)}>
               <option value="updated">Sort by recently updated</option>
-              <option value="oldest">Sort by oldest</option>
-              <option value="checks">Sort by check state</option>
-              <option value="files">Sort by changed files</option>
+              <option value="oldest">Sort by least recently updated</option>
+              <option value="stars">Sort by stars</option>
+              <option value="name">Sort by name</option>
             </select>
-            <span class="small">{sortDir === 'asc' ? '↑' : '↓'}</span>
+            <span class="small">{repoSortDir === 'asc' ? '↑' : '↓'}</span>
           </div>
           
           {#if app.repos.length === 0 && !app.busy}
@@ -553,6 +505,24 @@
             </button>
           </div>
         </div>
+        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px;">
+          <select class="search small" onchange={($event) => setPrFilter(($event.target as HTMLSelectElement).value as PrFilter)}>
+            <option value="open">Open pull requests</option>
+            <option value="closed">Closed pull requests</option>
+            <option value="merged">Merged pull requests</option>
+            <option value="draft">Draft pull requests</option>
+          </select>
+          <select class="search small" onchange={($event) => setPrSortBy(($event.target as HTMLSelectElement).value as PrSortKey)}>
+            <option value="updated">Sort by recently updated</option>
+            <option value="oldest">Sort by oldest</option>
+            <option value="newest">Sort by newest</option>
+            <option value="checks">Sort by check state</option>
+            <option value="files">Sort by changed files</option>
+          </select>
+          {#if prSortBy === 'updated' || prSortBy === 'checks' || prSortBy === 'files'}
+            <span class="small">{prSortDir === 'asc' ? '↑' : '↓'}</span>
+          {/if}
+        </div>
         
         {#if app.prsError}
           <div class="banner error">
@@ -586,6 +556,7 @@
                   <span class="pr-title">
                     #{pr.number} {pr.title}
                     {#if pr.draft}<span class="badge draft">draft</span>{/if}
+                    {#if prStateOf(pr) !== 'OPEN'}<span class="badge">{prStateOf(pr).toLowerCase()}</span>{/if}
                   </span>
                   <span class="pr-meta">
                     {pr.author} · +{pr.additions} −{pr.deletions} · {pr.changedFiles} files · {timeAgo(pr.updatedAt)}

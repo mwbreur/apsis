@@ -105,9 +105,35 @@ jobs:
           path: release-output/*
           if-no-files-found: error
 
+  build-macos:
+    name: Build macOS DragNDrop
+    needs: validate
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Install locked frontend dependencies
+        working-directory: gui
+        run: npm ci
+      - name: Build macOS DragNDrop
+        working-directory: gui
+        run: npm run tauri -- build --bundles dmg
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apsis-macos-dmg
+          path: gui/src-tauri/target/release/bundle/dmg/*
+          if-no-files-found: error
+
   provenance:
     name: Generate SBOMs and provenance attestations
-    needs: [build-linux, build-windows]
+    needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -123,6 +149,10 @@ jobs:
         with:
           name: apsis-windows-nsis
           path: release-output
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apsis-macos-dmg
+          path: release-output
       - name: Regenerate checksum manifests from final published names
         run: |
           # Build jobs wrote SHA256SUMS against Tauri's raw bundle filenames, but
@@ -132,7 +162,8 @@ jobs:
           cd release-output
           find . -maxdepth 1 \( -name '*.AppImage' -o -name '*.appimage' \) | sed 's|^\./||' | sort | xargs -r sha256sum > SHA256SUMS-linux.txt
           find . -maxdepth 1 -name '*-setup.exe' | sed 's|^\./||' | sort | xargs -r sha256sum > SHA256SUMS-windows.txt
-          cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt
+          find . -maxdepth 1 -name '*.dmg' | sed 's|^\./||' | sort | xargs -r sha256sum > SHA256SUMS-macos.txt
+          cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt SHA256SUMS-macos.txt
       - name: Generate source SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
@@ -148,6 +179,10 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: release-output/*-setup.exe
+      - name: Attest macOS DMG provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: release-output/*.dmg
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apsis-provenance
@@ -155,8 +190,10 @@ jobs:
             release-output/*.AppImage
             release-output/*.appimage
             release-output/*-setup.exe
+            release-output/*.dmg
             release-output/SHA256SUMS-linux.txt
             release-output/SHA256SUMS-windows.txt
+            release-output/SHA256SUMS-macos.txt
             release-output/apsis-source-sbom.spdx.json
           if-no-files-found: error
 
@@ -183,16 +220,24 @@ jobs:
 
           * **Linux (AppImage)**: Apsis.Console_${TAG#v}_*.AppImage — verify with SHA256SUMS-linux.txt
           * **Windows (NSIS installer)**: Apsis.Console_${TAG#v}_x64-setup.exe — verify with SHA256SUMS-windows.txt
+          * **macOS (DMG)**: Apsis.Console_${TAG#v}_*.dmg — verify with SHA256SUMS-macos.txt
           * **Source SBOM**: apsis-source-sbom.spdx.json (SPDX JSON), plus GitHub build provenance attestations
 
           ### Verification
 
           Checksums ensure artifact integrity; provenance attestations link each artifact to this exact commit.
 
+          ### Signing and notarization status
+
+          * **macOS DMG: unsigned, not notarized.** No Developer ID credentials are configured for
+            CI, so the DMG ships without an Apple signature or notarization ticket. Gatekeeper will
+            quarantine it on first launch; open it via right-click → Open, or clear the flag with
+            `xattr -d com.apple.quarantine <app>`. Treat macOS artifacts as beta-grade until signing lands.
+          * Windows and Linux artifacts are unsigned installers/binaries, identical to prior releases.
+
           ### Known limitations
 
           * NSIS installer does not include auto-update support in this release series
-          * macOS notarization status depends on Apple infrastructure availability
           * Linux AppImage requires execute permission: chmod +x *.AppImage
           NOTES
           # publish job has no checkout: gh must not guess the repo from cwd

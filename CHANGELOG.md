@@ -11,6 +11,18 @@ All notable changes to Apsis are documented here.
 - Hardening: saved-view filter strings are validated, exported review history is capped and anchored to the newest entry, live runs are bounded at 50 concurrent, Tauri CSP no longer allows `unsafe-eval` (#42 #43 #44).
 - PR zip download now rejects entries not owned by the repository under review; CLI/GUI enforce a configured GitHub Enterprise host allowlist (#38 #39).
 - CI: all workflow actions pinned to commit SHAs; the macOS artifact now carries its SHA256SUMS.txt (#40, partial).
+- Release: tagged releases now build and publish the macOS DMG with SHA256SUMS-macos.txt,
+  provenance attestation, and an explicit unsigned/not-notarized notice (#40).
+- Security: the custom engine launcher clears inherited environment down to a minimal
+  allowlist, refuses shell/interpreter engines unless `APSIS_ENGINE_ALLOW_INTERPRETER=1`
+  is set explicitly, and hands the GitHub token over as a scoped child variable (#36).
+- Security: authenticated API traffic is HTTPS-only (loopback documented as test mode);
+  redirects of authenticated requests to plaintext or foreign hosts are refused and tokens
+  are stripped on origin change; `GITHUB_SERVER_URL` is validated fail-closed; the Console
+  client rejects insecure redirect targets and caps redirect hops (#57).
+- GUI: pull-request state filters are accurate for merged/closed PRs and repository names
+  sort correctly without locale surprises (#46); console demo views ship real data instead
+  of placeholders (#45).
 
 ## 0.0.8
 

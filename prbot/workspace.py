@@ -10,6 +10,7 @@ Hardening, because the checkout may contain untrusted PR files:
 """
 
 from __future__ import annotations
+from .github import require_secure_url
 
 import base64
 import logging
@@ -79,7 +80,11 @@ def run(cmd: list[str], cwd: str, timeout: int = 300, env: dict | None = None, s
 
 
 def server_url() -> str:
-    return os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    # Issue #57: clone/fetch URLs built from this env var must not smuggle the
+    # token (or code) over plaintext or an attacker host — fail closed at use.
+    require_secure_url(url, "GITHUB_SERVER_URL")
+    return url
 
 
 class Workspace:

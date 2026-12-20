@@ -1,8 +1,8 @@
 name: macOS Build
+# Tag-triggered macOS builds now live in release.yml (build-macos job) so the
+# published release always contains the DMG (#40). This workflow stays for
+# on-demand validation builds only.
 on:
-  push:
-    tags:
-      - "v*.*.*"
   workflow_dispatch:
 
 permissions:

@@ -29,7 +29,7 @@ from .commands import handle_comment
 from .config import parse_config
 from .audit import append_event, export_events, make_event
 from .policy import resolve_profiles
-from .github import GitHub
+from .github import ConfigurationError, GitHub
 from .runner import render_report, review_pr, sweep
 from .workspace import server_url
 
@@ -208,8 +208,15 @@ def cmd_event(args, gh: GitHub) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     event = {}
     if path and os.path.exists(path):
-        with open(path, encoding="utf-8") as fh:
-            event = json.load(fh)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                event = json.load(fh)
+        except (OSError, ValueError) as exc:
+            log.error("GITHUB_EVENT_PATH %s is unreadable or not valid JSON: %s", path, exc)
+            return 2
+    if not isinstance(event, dict):
+        log.error("event payload must be a JSON object")
+        return 2
     ws = args.workspace
     verbose = args.verbose or args.dry_run
 
@@ -221,7 +228,12 @@ def cmd_event(args, gh: GitHub) -> int:
         changes = event.get("changes") or {}
         if action == "edited" and not ({"body", "title", "base"} & set(changes)):
             return 0
-        res = review_pr(gh, repo, event["pull_request"]["number"], workspace=ws, force=action == "edited")
+        pr = event.get("pull_request") or {}
+        number = pr.get("number") if isinstance(pr, dict) else None
+        if not isinstance(number, int):
+            log.error("pull_request event payload is missing pull_request.number")
+            return 2
+        res = review_pr(gh, repo, number, workspace=ws, force=action == "edited")
         _print_result(res, verbose)
         return int(bool(res.get("error")))
     elif name == "issue_comment":
@@ -445,8 +457,12 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             log.error("%s", exc)
             return 2
-    gh = GitHub(token=token, api_url=api, dry_run=args.dry_run, checks_token=apsis_env("CHECKS_TOKEN"),
-                using_git_credentials=args.use_git_credentials)
+    try:
+        gh = GitHub(token=token, api_url=api, dry_run=args.dry_run, checks_token=apsis_env("CHECKS_TOKEN"),
+                    using_git_credentials=args.use_git_credentials)
+    except ConfigurationError as exc:
+        log.error("%s", exc)
+        return 2
     if not gh.token:
         log.warning("no GITHUB_TOKEN/GH_TOKEN set; only public repos can be read and nothing can be written")
     handler = {"review": cmd_review, "sweep": cmd_sweep, "event": cmd_event, "prepare": cmd_prepare}[args.cmd]

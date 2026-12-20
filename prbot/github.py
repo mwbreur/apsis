@@ -6,6 +6,7 @@ import base64
 import email.utils
 import http.client
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -35,14 +36,51 @@ def ssl_context() -> ssl.SSLContext:
 SSL_CONTEXT = ssl_context()
 
 
+def _is_loopback_host(host: str | None) -> bool:
+    host = (host or "").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _scheme_ok(parts: urllib.parse.SplitResult) -> bool:
+    """HTTPS only. Plaintext http is tolerated solely for loopback hosts (documented test mode)."""
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and _is_loopback_host(parts.hostname)
+
+
+class ConfigurationError(RuntimeError):
+    """Raised at startup when a configured endpoint would leak credentials or run insecure."""
+
+
+def require_secure_url(url: str, what: str) -> None:
+    parts = urllib.parse.urlsplit(url)
+    if not _scheme_ok(parts):
+        raise ConfigurationError(
+            f"{what} must be an https URL (got {url!r}); plaintext http is only allowed for loopback hosts")
+
+
 class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
     """urllib copies every header to the redirect target. GitHub log and artifact downloads
-    redirect to blob storage on another host; the token must not follow."""
+    redirect to blob storage on another host; the token must not follow there, and an authed
+    request is never redirected to a plaintext destination at all — it is refused before the
+    hop happens (#57)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        authed = any(str(k).lower() == "authorization"
+                     for store in (getattr(req, "headers", {}), getattr(req, "unredirected_hdrs", {}))
+                     for k in store)
+        if authed and not _scheme_ok(target):
+            # Returning None makes urllib surface this as an HTTPError instead of following.
+            log.warning("refusing redirect of an authenticated request to insecure target %s", newurl)
+            return None
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         current = urllib.parse.urlsplit(req.full_url)
-        target = urllib.parse.urlsplit(newurl)
         if new is not None and (current.scheme, current.netloc) != (target.scheme, target.netloc):
             for name in list(new.headers):
                 if name.lower() == "authorization":
@@ -100,6 +138,10 @@ class GitHub:
                  *, checks_token: str | None = None, using_git_credentials: bool = False):
         self.token = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         self.api = (api_url or os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
+        # Fail closed at startup: credentials must only ever travel over an explicitly
+        # trusted origin (#57). Plaintext http is allowed only for loopback test hosts.
+        require_secure_url(self.api, "GITHUB_API_URL")
+        require_secure_url(graphql_url(self.api), "GraphQL endpoint (GITHUB_GRAPHQL_URL)")
         self.dry_run = dry_run
         self.using_git_credentials = using_git_credentials
         self.writes: list[tuple[str, str, Any]] = []  # recorded writes in dry-run mode
@@ -130,9 +172,13 @@ class GitHub:
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "prbot",
         }
-        # Only send credentials to the configured API host — a caller-supplied absolute
-        # URL must never be able to leak the token to a third party. (#39)
-        if self.token and urllib.parse.urlparse(url).netloc == urllib.parse.urlparse(self.api).netloc:
+        # Only send credentials to the configured API host over an explicitly trusted
+        # origin — same netloc AND https (loopback http test mode excepted). A caller-supplied
+        # absolute URL must never be able to leak the token to a third party. (#39, #57)
+        target = urllib.parse.urlparse(url)
+        api_parts = urllib.parse.urlparse(self.api)
+        if (self.token and target.netloc == api_parts.netloc
+                and _scheme_ok(target) and _scheme_ok(api_parts)):
             headers["Authorization"] = f"Bearer {self.token}"
         if data is not None:
             headers["Content-Type"] = "application/json"
@@ -394,26 +440,30 @@ class GitHub:
             return None
         blob = self.request("GET", art["archive_download_url"], raw=True, binary=True)
         out = {}
-        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-            total = 0      # declared uncompressed bytes
-            read_total = 0 # actual bytes read (guards against lying headers / zip bombs, #38)
-            for info in zf.infolist():
-                if len(out) >= 20:  # was "> 20": let a 21st file through (#44)
-                    return None
-                total += info.file_size
-                if total > max_bytes:
-                    return None
-                buf = bytearray()
-                with zf.open(info) as fh:
-                    while True:
-                        chunk = fh.read(65536)
-                        if not chunk:
-                            break
-                        buf.extend(chunk)
-                        read_total += len(chunk)
-                        if read_total > max_bytes:
-                            return None
-                out[info.filename] = bytes(buf)
+        try:
+            with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+                total = 0      # declared uncompressed bytes
+                read_total = 0 # actual bytes read (guards against lying headers / zip bombs, #38)
+                for info in zf.infolist():
+                    if len(out) >= 20:  # was "> 20": let a 21st file through (#44)
+                        return None
+                    total += info.file_size
+                    if total > max_bytes:
+                        return None
+                    buf = bytearray()
+                    with zf.open(info) as fh:
+                        while True:
+                            chunk = fh.read(65536)
+                            if not chunk:
+                                break
+                            buf.extend(chunk)
+                            read_total += len(chunk)
+                            if read_total > max_bytes:
+                                return None
+                    out[info.filename] = bytes(buf)
+        except zipfile.BadZipFile:
+            log.warning("artifact %s is not a readable zip archive", art.get("id"))
+            return None
         return out
 
     def add_reaction(self, repo: str, comment_id: int, content: str = "eyes") -> None:

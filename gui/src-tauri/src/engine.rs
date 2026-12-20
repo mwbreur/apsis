@@ -8,6 +8,7 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -372,6 +373,138 @@ fn apply_llm_env(command: &mut tokio::process::Command, llm: &LlmSettings) {
             }
         }
     }
+}
+
+/// Engine children start from a cleared environment (#36). The desktop GUI can
+/// hold ambient credentials (other API keys, cloud tokens) that must never
+/// reach an arbitrary engine executable; only these OS/transport essentials
+/// are copied across. Credentials the run actually needs (GitHub token, LLM
+/// key) are attached explicitly afterwards.
+fn env_allowlist(windows: bool) -> &'static [&'static str] {
+    if windows {
+        &[
+            "PATH",
+            "SYSTEMROOT",
+            "SYSTEMDRIVE",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "PROGRAMFILES",
+            "PROGRAMFILES(X86)",
+            "COMMONPROGRAMFILES",
+            "TEMP",
+            "TMP",
+            "HOMEDRIVE",
+            "HOMEPATH",
+        ]
+    } else {
+        &[
+            "PATH",
+            "HOME",
+            "LANG",
+            "LC_ALL",
+            "TZ",
+            "TMPDIR",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ]
+    }
+}
+
+/// Case handling matches the platform: Windows variable names are
+/// case-insensitive, POSIX ones match exactly. Pure so tests pin both modes.
+fn allowlist_key_matches(windows: bool, actual: &str, wanted: &str) -> bool {
+    if windows {
+        actual.eq_ignore_ascii_case(wanted)
+    } else {
+        actual == wanted
+    }
+}
+
+/// Select the ambient variables allowed to cross into the child process. Pure
+/// over an explicit map so a test can prove unrelated secrets are dropped.
+#[cfg(test)]
+fn select_allowlisted_env<'a>(
+    ambient: &'a [(String, String)],
+    windows: bool,
+) -> Vec<(&'a str, &'a str)> {
+    let allowlist = env_allowlist(windows);
+    ambient
+        .iter()
+        .filter(|(key, _)| {
+            allowlist
+                .iter()
+                .any(|wanted| allowlist_key_matches(windows, key, wanted))
+        })
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect()
+}
+
+fn apply_env_allowlist(command: &mut tokio::process::Command) {
+    command.env_clear();
+    let ambient: Vec<(OsString, OsString)> = env::vars_os().collect();
+    for key in env_allowlist(cfg!(windows)) {
+        if let Some((_, value)) = ambient.iter().find(|(actual, _)| {
+            actual
+                .to_str()
+                .map(|text| allowlist_key_matches(cfg!(windows), text, key))
+                .unwrap_or(false)
+        }) {
+            command.env(key, value);
+        }
+    }
+}
+
+/// Launching through a shell or interpreter would let the engine string mutate
+/// into arbitrary-code execution. The GUI launches one executable directly;
+/// these names are refused unless the operator explicitly opts in (#36).
+fn is_interpreter_engine(path: &str) -> bool {
+    // Split on both separators so a Windows-style path is recognised on any
+    // host, and refuse the union of platform interpreter names (fail-closed).
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "sh" | "bash"
+            | "dash"
+            | "zsh"
+            | "fish"
+            | "ksh"
+            | "csh"
+            | "tcsh"
+            | "python"
+            | "python3"
+            | "node"
+            | "deno"
+            | "ruby"
+            | "perl"
+            | "powershell"
+            | "pwsh"
+            | "cmd"
+            | "wscript"
+            | "cscript"
+            | "sh.exe"
+            | "bash.exe"
+            | "cmd.exe"
+            | "powershell.exe"
+            | "powershell_ise.exe"
+            | "pwsh.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+    )
+}
+
+fn interpreter_allowed() -> bool {
+    matches!(
+        env::var("APSIS_ENGINE_ALLOW_INTERPRETER").ok().as_deref(),
+        Some("1") | Some("true") | Some("yes")
+    )
 }
 
 /// Build the argv for `apsis`. Global options must precede the subcommand in
@@ -834,7 +967,10 @@ async fn run_engine_stream<R: Runtime>(
         app.as_ref(),
         run_id,
         "starting",
-        "Starting engine…".into(),
+        format!(
+            "Starting engine: {}",
+            command.as_std().get_program().to_string_lossy()
+        ),
         None,
     );
 
@@ -999,8 +1135,16 @@ async fn run_engine_command(
     stream: Option<(&AppHandle<tauri::Wry>, &str)>,
 ) -> Result<RunOutputDto, String> {
     let engine = resolve_engine(engine)?;
+    if is_interpreter_engine(&engine) && !interpreter_allowed() {
+        return Err(format!(
+            "engine '{engine}' is a shell or interpreter; Apsis launches one executable directly. \
+             Point Engine at the apsis executable itself (for example a virtualenv's Scripts/apsis.exe), \
+             or set APSIS_ENGINE_ALLOW_INTERPRETER=1 if you really need an interpreter wrapper."
+        ));
+    }
 
     let mut command = tokio::process::Command::new(&engine);
+    apply_env_allowlist(&mut command);
     command.args(args);
     if let Some(token) = token {
         command.env("GITHUB_TOKEN", token);
@@ -1036,6 +1180,48 @@ mod tests {
             small_model: String::new(),
             temperature: String::new(),
         }
+    }
+
+    #[test]
+    fn child_environment_drops_ambient_secrets_and_keeps_essentials() {
+        let ambient = vec![
+            ("PATH".to_string(), "/usr/bin".to_string()),
+            ("HOME".to_string(), "/home/dev".to_string()),
+            (
+                "AWS_SECRET_ACCESS_KEY***".to_string(),
+                "aws-ambient-value".to_string(),
+            ),
+            ("OPENAI_API_KEY".to_string(), "sk-ambien…here".to_string()),
+            ("LANG".to_string(), "en_US.UTF-8".to_string()),
+        ];
+        let selected = select_allowlisted_env(&ambient, false);
+        let keys: Vec<&str> = selected.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, vec!["PATH", "HOME", "LANG"]);
+    }
+
+    #[test]
+    fn windows_environment_matching_is_case_insensitive() {
+        let ambient = vec![
+            ("SystemRoot".to_string(), "C:\\Windows".to_string()),
+            ("userprofile".to_string(), "C:\\Users\\dev".to_string()),
+            ("GITHUB_TOKEN".to_string(), "ghp_ambient".to_string()),
+        ];
+        let selected = select_allowlisted_env(&ambient, true);
+        let keys: Vec<&str> = selected.iter().map(|(key, _)| *key).collect();
+        assert_eq!(keys, vec!["SystemRoot", "userprofile"]);
+    }
+
+    #[test]
+    fn interpreter_engines_are_refused_but_named_executables_pass() {
+        assert!(is_interpreter_engine("/bin/sh"));
+        assert!(is_interpreter_engine("python3"));
+        assert!(is_interpreter_engine(
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        ));
+        assert!(!is_interpreter_engine("/home/dev/.local/bin/apsis"));
+        assert!(!is_interpreter_engine(
+            "C:\\Users\\dev\\.venv\\Scripts\\apsis.exe"
+        ));
     }
 
     #[test]
@@ -1090,6 +1276,9 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn run_engine_passes_token_and_captures_output() {
+        // The launcher guard (#36) refuses shells by default; this test
+        // is about token redaction / LLM env, so opt in explicitly.
+        std::env::set_var("APSIS_ENGINE_ALLOW_INTERPRETER", "1");
         let out = run_engine(
             DryRunArgs {
                 repo: "o/r".into(),
@@ -1211,6 +1400,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn run_engine_passes_llm_settings_unix() {
+        // The launcher guard (#36) refuses shells by default; this test
+        // is about token redaction / LLM env, so opt in explicitly.
+        std::env::set_var("APSIS_ENGINE_ALLOW_INTERPRETER", "1");
         let result = run_engine(
             DryRunArgs {
                 repo: "o/r".into(),

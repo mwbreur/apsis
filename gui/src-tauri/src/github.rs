@@ -109,16 +109,44 @@ pub struct PrDto {
     pub title: String,
     pub author: String,
     pub draft: bool,
+    /// Lifecycle state from GitHub: OPEN, CLOSED or MERGED. Never derived from
+    /// `mergeable` — that field describes clean-mergeability, not whether the PR
+    /// was merged (issue #46).
+    pub state: PrState,
+    /// Timestamp the PR was merged at, present only for MERGED PRs.
+    pub merged_at: Option<String>,
     pub additions: u64,
     pub deletions: u64,
     pub changed_files: u64,
     pub mergeable: Option<bool>,
     pub labels: Vec<LabelDto>,
     pub checks: CheckState,
+    pub created_at: String,
     pub updated_at: String,
     pub url: String,
     pub head_ref: String,
     pub base_ref: String,
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PrState {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl PrState {
+    /// Maps the GraphQL `PullRequest.state` enum. Unknown values fall back to
+    /// OPEN so an unrecognised lifecycle never silently disappears from the
+    /// default (open) filter.
+    pub fn from_graphql(value: &str) -> Self {
+        match value {
+            "CLOSED" => Self::Closed,
+            "MERGED" => Self::Merged,
+            _ => Self::Open,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -166,6 +194,155 @@ pub struct PrDetailDto {
     pub check_runs: Vec<CheckRunDto>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListPrNode {
+    number: u64,
+    title: String,
+    is_draft: bool,
+    state: String,
+    merged_at: Option<String>,
+    mergeable: Option<String>,
+    additions: u64,
+    deletions: u64,
+    changed_files: u64,
+    url: String,
+    created_at: String,
+    updated_at: String,
+    author: Option<ListAuthor>,
+    labels: Option<ListLabels>,
+    head_ref: ListRef,
+    base_ref: ListRef,
+    commits: ListCommits,
+}
+
+#[derive(Deserialize)]
+struct ListAuthor {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct ListLabels {
+    nodes: Vec<ListLabel>,
+}
+
+#[derive(Deserialize)]
+struct ListLabel {
+    name: String,
+    color: String,
+}
+
+#[derive(Deserialize)]
+struct ListRef {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListCommits {
+    nodes: Vec<ListCommitNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListCommitNode {
+    commit: ListCommit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListCommit {
+    status_check_rollup: Option<ListRollup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListRollup {
+    state: Option<String>,
+}
+
+/// The list query requests every lifecycle state (OPEN, CLOSED, MERGED) so the
+/// console can filter by open/closed/merged/draft client-side (issue #46).
+fn list_prs_query() -> &'static str {
+    r#"
+        query RepoPullRequests($owner: String!, $name: String!, $first: Int!) {
+          repository(owner: $owner, name: $name) {
+            pullRequests(first: $first, states: [OPEN, CLOSED, MERGED], orderBy: {field: UPDATED_AT, direction: DESC}) {
+              nodes {
+                number
+                title
+                isDraft
+                state
+                mergedAt
+                mergeable
+                additions
+                deletions
+                changedFiles
+                url
+                createdAt
+                updatedAt
+                author { login }
+                labels(first: 100) { nodes { name color } }
+                headRef { name }
+                baseRef { name }
+                commits(last: 1) {
+                  nodes {
+                    commit {
+                      statusCheckRollup { state }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+    "#
+}
+
+fn map_list_pr(pr: ListPrNode) -> PrDto {
+    PrDto {
+        number: pr.number,
+        title: pr.title,
+        author: pr
+            .author
+            .map(|a| a.login)
+            .unwrap_or_else(|| "unknown".into()),
+        draft: pr.is_draft,
+        state: PrState::from_graphql(&pr.state),
+        merged_at: pr.merged_at,
+        additions: pr.additions,
+        deletions: pr.deletions,
+        changed_files: pr.changed_files,
+        mergeable: mergeable_flag(pr.mergeable.as_deref()),
+        labels: pr
+            .labels
+            .map(|labels| {
+                labels
+                    .nodes
+                    .into_iter()
+                    .map(|label| LabelDto {
+                        name: label.name,
+                        color: label.color,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        checks: pr
+            .commits
+            .nodes
+            .first()
+            .and_then(|c| c.commit.status_check_rollup.as_ref())
+            .and_then(|r| r.state.as_deref())
+            .map(CheckState::from_graphql)
+            .unwrap_or(CheckState::Unknown),
+        created_at: pr.created_at,
+        updated_at: pr.updated_at,
+        url: pr.url,
+        head_ref: pr.head_ref.name,
+        base_ref: pr.base_ref.name,
+    }
+}
+
 // --------------------------------------------------------------------------- keyring (thin wrappers)
 
 pub fn has_token() -> Result<bool, String> {
@@ -180,6 +357,37 @@ pub fn clear_token() -> Result<(), String> {
     auth::clear_token()
 }
 
+/// Issue #57: only https targets may receive a redirected authenticated call;
+/// http is tolerated solely for loopback hosts (documented local test mode).
+fn redirect_target_allowed(url: &reqwest::Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => matches!(
+            url.host_str(),
+            Some("localhost") | Some("127.0.0.1") | Some("::1")
+        ),
+        _ => false,
+    }
+}
+
+fn redirect_policy() -> reqwest::redirect::Policy {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let hops = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&hops);
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if counter.fetch_add(1, Ordering::Relaxed) >= 5 {
+            return attempt.error("too many redirects");
+        }
+        if !redirect_target_allowed(attempt.url()) {
+            return attempt
+                .error("refusing redirect of an authenticated request to insecure target");
+        }
+        attempt.follow()
+    })
+}
+
 // --------------------------------------------------------------------------- HTTP client
 
 pub struct Api {
@@ -192,6 +400,10 @@ impl Api {
         let client = reqwest::Client::builder()
             .user_agent("apsis-console")
             .timeout(std::time::Duration::from_secs(30))
+            // Issue #57: an authenticated request must never be redirected to a
+            // plaintext (or non-http(s)) destination; loopback stays allowed for
+            // local test mode, and the hop count is capped.
+            .redirect(redirect_policy())
             .build()
             .expect("build HTTP client");
         Self { client, token }
@@ -514,94 +726,12 @@ impl Api {
         }
         #[derive(Deserialize)]
         struct Prs {
-            nodes: Vec<PrNode>,
+            nodes: Vec<ListPrNode>,
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct PrNode {
-            number: u64,
-            title: String,
-            is_draft: bool,
-            mergeable: Option<String>,
-            additions: u64,
-            deletions: u64,
-            changed_files: u64,
-            url: String,
-            updated_at: String,
-            author: Option<Author>,
-            labels: Option<Labels>,
-            head_ref: Ref,
-            base_ref: Ref,
-            commits: Commits,
-        }
-        #[derive(Deserialize)]
-        struct Author {
-            login: String,
-        }
-        #[derive(Deserialize)]
-        struct Labels {
-            nodes: Vec<Label>,
-        }
-        #[derive(Deserialize)]
-        struct Label {
-            name: String,
-            color: String,
-        }
-        #[derive(Deserialize)]
-        struct Ref {
-            name: String,
-        }
-        #[derive(Deserialize)]
-        struct Commits {
-            nodes: Vec<CommitNode>,
-        }
-        #[derive(Deserialize)]
-        struct CommitNode {
-            commit: Commit,
-        }
-        #[derive(Deserialize)]
-        struct Commit {
-            status_check_rollup: Option<Rollup>,
-        }
-        #[derive(Deserialize)]
-        struct Rollup {
-            state: Option<String>,
-        }
-
-        let query = r#"
-            query RepoPullRequests($owner: String!, $name: String!, $first: Int!) {
-              repository(owner: $owner, name: $name) {
-                pullRequests(first: $first, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) {
-                  nodes {
-                    number
-                    title
-                    isDraft
-                    mergeable
-                    additions
-                    deletions
-                    changedFiles
-                    url
-                    updatedAt
-                    author { login }
-                    labels(first: 100) { nodes { name color } }
-                    headRef { name }
-                    baseRef { name }
-                    commits(last: 1) {
-                      nodes {
-                        commit {
-                          statusCheckRollup { state }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-        "#;
 
         let response: Response = self
             .gql(
-                query,
+                list_prs_query(),
                 serde_json::json!({
                     "owner": owner,
                     "name": name,
@@ -615,44 +745,7 @@ impl Api {
             .pull_requests
             .nodes
             .into_iter()
-            .map(|pr| PrDto {
-                number: pr.number,
-                title: pr.title,
-                author: pr
-                    .author
-                    .map(|a| a.login)
-                    .unwrap_or_else(|| "unknown".into()),
-                draft: pr.is_draft,
-                additions: pr.additions,
-                deletions: pr.deletions,
-                changed_files: pr.changed_files,
-                mergeable: mergeable_flag(pr.mergeable.as_deref()),
-                labels: pr
-                    .labels
-                    .map(|labels| {
-                        labels
-                            .nodes
-                            .into_iter()
-                            .map(|label| LabelDto {
-                                name: label.name,
-                                color: label.color,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                checks: pr
-                    .commits
-                    .nodes
-                    .first()
-                    .and_then(|c| c.commit.status_check_rollup.as_ref())
-                    .and_then(|r| r.state.as_deref())
-                    .map(CheckState::from_graphql)
-                    .unwrap_or(CheckState::Unknown),
-                updated_at: pr.updated_at,
-                url: pr.url,
-                head_ref: pr.head_ref.name,
-                base_ref: pr.base_ref.name,
-            })
+            .map(map_list_pr)
             .collect())
     }
 
@@ -1171,6 +1264,95 @@ mod tests {
     }
 
     #[test]
+    fn maps_graphql_pr_states() {
+        assert_eq!(PrState::from_graphql("OPEN"), PrState::Open);
+        assert_eq!(PrState::from_graphql("CLOSED"), PrState::Closed);
+        assert_eq!(PrState::from_graphql("MERGED"), PrState::Merged);
+        // Unknown lifecycle values fall back to OPEN so they stay visible in the
+        // default filter instead of silently vanishing.
+        assert_eq!(PrState::from_graphql("WEIRD"), PrState::Open);
+    }
+
+    #[test]
+    fn pr_state_serializes_as_uppercase_for_the_frontend() {
+        assert_eq!(serde_json::to_value(PrState::Open).unwrap(), "OPEN");
+        assert_eq!(serde_json::to_value(PrState::Closed).unwrap(), "CLOSED");
+        assert_eq!(serde_json::to_value(PrState::Merged).unwrap(), "MERGED");
+    }
+
+    #[test]
+    fn list_pr_query_requests_all_states_and_merged_metadata() {
+        let query = list_prs_query();
+        // Issue #46: the console must receive closed and merged PRs, not just OPEN.
+        assert!(query.contains("states: [OPEN, CLOSED, MERGED]"));
+        assert!(query.contains("state"));
+        assert!(query.contains("mergedAt"));
+        assert!(query.contains("createdAt"));
+        assert!(query.contains("isDraft"));
+    }
+
+    fn list_pr_node(state: &str, merged_at: Option<&str>, mergeable: Option<&str>) -> ListPrNode {
+        let mut value = serde_json::json!({
+            "number": 7,
+            "title": "test",
+            "isDraft": false,
+            "state": state,
+            "additions": 1,
+            "deletions": 2,
+            "changedFiles": 3,
+            "url": "https://github.com/o/r/pull/7",
+            "createdAt": "2026-11-01T00:00:00Z",
+            "updatedAt": "2026-12-01T00:00:00Z",
+            "author": { "login": "dev" },
+            "labels": { "nodes": [] },
+            "headRef": { "name": "feature" },
+            "baseRef": { "name": "main" },
+            "commits": {
+                "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }]
+            }
+        });
+        if let Some(merged) = merged_at {
+            value["mergedAt"] = serde_json::Value::String(merged.to_string());
+        }
+        value["mergeable"] = match mergeable {
+            Some(v) => serde_json::Value::String(v.to_string()),
+            None => serde_json::Value::Null,
+        };
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn map_list_pr_carries_state_and_merged_at() {
+        let node = list_pr_node("MERGED", Some("2026-12-01T00:00:00Z"), Some("MERGEABLE"));
+        let dto = map_list_pr(node);
+        assert_eq!(dto.state, PrState::Merged);
+        assert_eq!(dto.merged_at.as_deref(), Some("2026-12-01T00:00:00Z"));
+        assert_eq!(dto.mergeable, Some(true));
+        assert_eq!(dto.created_at, "2026-11-01T00:00:00Z");
+        assert_eq!(dto.checks, CheckState::Success);
+    }
+
+    #[test]
+    fn map_list_pr_closed_without_merge_timestamp() {
+        let node = list_pr_node("CLOSED", None, None);
+        let dto = map_list_pr(node);
+        assert_eq!(dto.state, PrState::Closed);
+        assert_eq!(dto.merged_at, None);
+        // mergeable UNKNOWN maps to None — it must never be read as "merged".
+        assert_eq!(dto.mergeable, None);
+    }
+
+    #[test]
+    fn map_list_pr_mergeable_open_pr_is_not_merged() {
+        // The issue #46 regression: a mergeable OPEN PR must stay OPEN.
+        let node = list_pr_node("OPEN", None, Some("MERGEABLE"));
+        let dto = map_list_pr(node);
+        assert_eq!(dto.state, PrState::Open);
+        assert_eq!(dto.merged_at, None);
+        assert_eq!(dto.mergeable, Some(true));
+    }
+
+    #[test]
     fn summarize_prefers_failure_and_counts() {
         let runs = vec![
             CheckRunDto {
@@ -1222,5 +1404,22 @@ mod tests {
         assert!(is_server_error("GitHub API 502: bad gateway"));
         assert!(!is_server_error("GitHub API 404: not found"));
         assert!(!is_server_error("network error: timed out"));
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::redirect_target_allowed;
+
+    #[test]
+    fn https_targets_are_allowed_and_plaintext_is_refused() {
+        let ok = reqwest::Url::parse("https://api.github.com/x").unwrap();
+        assert!(redirect_target_allowed(&ok));
+        let plain = reqwest::Url::parse("http://example.com/blob").unwrap();
+        assert!(!redirect_target_allowed(&plain));
+        let local = reqwest::Url::parse("http://127.0.0.1:8080/x").unwrap();
+        assert!(redirect_target_allowed(&local));
+        let ws = reqwest::Url::parse("ws://evil.example").unwrap();
+        assert!(!redirect_target_allowed(&ws));
     }
 }

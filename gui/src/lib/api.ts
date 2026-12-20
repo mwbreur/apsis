@@ -56,17 +56,25 @@ export interface LabelDto {
   color: string;
 }
 
+export type PrState = 'OPEN' | 'CLOSED' | 'MERGED';
+
 export interface PrDto {
   number: number;
   title: string;
   author: string;
   draft: boolean;
+  /** Lifecycle state from GitHub. `mergeable` describes clean-mergeability and
+   * must never be used to infer whether a PR was merged (issue #46). */
+  state: PrState;
+  /** Set only for MERGED PRs. */
+  mergedAt: string | null;
   additions: number;
   deletions: number;
   changedFiles: number;
   mergeable: boolean | null;
   labels: LabelDto[];
   checks: CheckState;
+  createdAt: string;
   updatedAt: string;
   url: string;
   headRef: string;

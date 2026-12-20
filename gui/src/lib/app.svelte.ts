@@ -62,6 +62,8 @@ function demoPrs(repo: string): PrDto[] {
     title: 'demo',
     author: 'someone',
     draft: false,
+    state: 'OPEN',
+    mergedAt: null,
     mergeable: true,
     labels: [],
     additions: 120,
@@ -71,6 +73,7 @@ function demoPrs(repo: string): PrDto[] {
     headRef: 'feature/x',
     baseRef: 'main',
     url: `https://github.com/${owner}/${name}/pulls`,
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
     updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 3).toISOString()
   };
 
@@ -140,6 +143,9 @@ function demoPrs(repo: string): PrDto[] {
       changedFiles: 24,
       labels: [{ name: 'dependencies', color: '0366d6' }],
       checks: 'failure',
+      state: 'CLOSED',
+      mergeable: null,
+      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 30).toISOString(),
       updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 26).toISOString()
     },
     {
@@ -152,6 +158,10 @@ function demoPrs(repo: string): PrDto[] {
       changedFiles: 2,
       labels: [],
       checks: 'neutral',
+      state: 'MERGED',
+      mergedAt: new Date(Date.now() - 1000 * 60 * 60 * 50).toISOString(),
+      mergeable: null,
+      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 72).toISOString(),
       updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 60).toISOString()
     }
   ];
@@ -405,13 +415,15 @@ export class AppState {
      // Compute overview from existing state
      const repos = this.repos || [];
      const prs = this.prs || [];
-     this.overview = {
-       reviewVolume: {
-         total: prs.length,
-         passing: prs.filter(p => p.mergeable === true).length,
-         failing: prs.filter(p => p.mergeable === false).length,
-         pending: prs.filter(p => p.mergeable === null).length,
-       },
+    this.overview = {
+      reviewVolume: {
+        total: prs.length,
+        // Check status comes from the `checks` field, not `mergeable` —
+        // mergeable describes clean-mergeability only (issue #46).
+        passing: prs.filter(p => p.checks === 'success').length,
+        failing: prs.filter(p => p.checks === 'failure').length,
+        pending: prs.filter(p => p.checks === 'pending' || p.checks === 'expected').length,
+      },
        repositoriesNeedingAttention: repos.filter(r => (r.stars ?? 0) < 10).length,
        recentReviewActivity: prs.slice(0, 5),
        emptyState: prs.length === 0,
