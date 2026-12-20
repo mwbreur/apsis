@@ -20,6 +20,16 @@ All notable changes to Apsis are documented here.
   redirects of authenticated requests to plaintext or foreign hosts are refused and tokens
   are stripped on origin change; `GITHUB_SERVER_URL` is validated fail-closed; the Console
   client rejects insecure redirect targets and caps redirect hops (#57).
+-- Enhancement wave: Console cursor pagination, persisted review history and real-data
+  dashboard metrics (#47 #48); evaluation suite, SARIF/JSON export, LLM health/budget/
+  fallback, RBAC-gated audit export with tamper-evident verify, trusted policy sources
+  pinned to immutable revisions (#50 #51 #53 #54 #55).
+- Console: GitHub Enterprise Server host profiles — fail-closed allowlist (private/
+  loopback refused), per-host credential accounts, default-port normalization — and a
+  trusted-policy import through `apsis policy-resolve` via the allowlisted engine
+  launcher (#49 #52).
+- Tests: Playwright end-to-end desktop specs plus axe accessibility gates for the
+  Console; testing guide in docs/testing.md (#56).
 - GUI: pull-request state filters are accurate for merged/closed PRs and repository names
   sort correctly without locale surprises (#46); console demo views ship real data instead
   of placeholders (#45).
