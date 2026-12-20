@@ -1,18 +1,28 @@
 //! OS keyring access. The token never reaches the webview or the frontend.
+//!
+//! Issue #52: credentials are stored per GitHub host. GitHub.com keeps the
+//! historical `github` account (so existing sign-ins keep working unchanged),
+//! while every Enterprise Server host gets its own scoped account derived from
+//! its validated hostname — a token saved for one host can never be read back
+//! while the Console is pointed at another. The active host profile itself is
+//! stored alongside them and revalidated on every read.
 
 use serde::{Deserialize, Serialize};
+
+use crate::host::HostProfile;
 
 const SERVICE: &str = "apsis-console";
 const LEGACY_SERVICE: &str = "orbit-console";
 const GITHUB_ACCOUNT: &str = "github";
 const LLM_API_KEY_ACCOUNT: &str = "llm-api-key";
+const HOST_PROFILE_ACCOUNT: &str = "host-profile";
 
 pub fn entry(account: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE, account).map_err(|e| format!("keyring: {e}"))
 }
 
-fn read_entry(service: &str) -> Result<Option<String>, String> {
-    match keyring::Entry::new(service, GITHUB_ACCOUNT).and_then(|entry| entry.get_password()) {
+fn read_entry(service: &str, account: &str) -> Result<Option<String>, String> {
+    match keyring::Entry::new(service, account).and_then(|entry| entry.get_password()) {
         Ok(token) if !token.is_empty() => Ok(Some(token)),
         Ok(_) => Ok(None),
         Err(keyring::error::Error::NoEntry) => Ok(None),
@@ -20,41 +30,89 @@ fn read_entry(service: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn delete_entry(service: &str) -> Result<(), String> {
-    match keyring::Entry::new(service, GITHUB_ACCOUNT).and_then(|entry| entry.delete_credential()) {
+fn delete_entry(service: &str, account: &str) -> Result<(), String> {
+    match keyring::Entry::new(service, account).and_then(|entry| entry.delete_credential()) {
         Ok(()) => Ok(()),
         Err(keyring::error::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!("keyring: {e}")),
     }
 }
 
-pub fn has_token() -> Result<bool, String> {
-    Ok(read_entry(SERVICE)?.is_some() || read_entry(LEGACY_SERVICE)?.is_some())
+/// Whether a credential is stored for `account` (the current service, plus the
+/// legacy Orbit Console service for the historical GitHub.com account).
+pub fn has_token(account: &str) -> Result<bool, String> {
+    if read_entry(SERVICE, account)?.is_some() {
+        return Ok(true);
+    }
+    if account == GITHUB_ACCOUNT && read_entry(LEGACY_SERVICE, account)?.is_some() {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
-pub fn read_token() -> Result<String, String> {
-    if let Some(token) = read_entry(SERVICE)? {
+/// Read the credential stored for `account`. Only the GitHub.com account falls
+/// back to the legacy service; Enterprise Server accounts are strictly scoped.
+pub fn read_token(account: &str) -> Result<String, String> {
+    if let Some(token) = read_entry(SERVICE, account)? {
         return Ok(token);
     }
-    read_entry(LEGACY_SERVICE)?
-        .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())
+    if account == GITHUB_ACCOUNT {
+        if let Some(token) = read_entry(LEGACY_SERVICE, account)? {
+            return Ok(token);
+        }
+    }
+    Err("not signed in for this GitHub host (no matching entry found in secure storage)".into())
 }
 
-pub fn save_token(token: &str) -> Result<(), String> {
-    entry(GITHUB_ACCOUNT)?
+/// Store the credential for `account`. For the historical GitHub.com account,
+/// also drop the stale Orbit Console copy so the current service wins on an
+/// in-place update; a failure there must not lose the freshly saved token.
+pub fn save_token(account: &str, token: &str) -> Result<(), String> {
+    entry(account)?
         .set_password(token)
         .map_err(|e| format!("keyring: {e}"))?;
-    // The app was previously named Orbit Console. Drop that stale copy so the
-    // current service wins if a user updates in place. A failure here must not
-    // lose the freshly saved current token.
-    let _ = delete_entry(LEGACY_SERVICE);
+    if account == GITHUB_ACCOUNT {
+        let _ = delete_entry(LEGACY_SERVICE, account);
+    }
     Ok(())
 }
 
-pub fn clear_token() -> Result<(), String> {
-    delete_entry(SERVICE)?;
-    delete_entry(LEGACY_SERVICE)?;
+/// Remove the credential for `account` only — credentials stored for other
+/// GitHub hosts are left untouched.
+pub fn clear_token(account: &str) -> Result<(), String> {
+    delete_entry(SERVICE, account)?;
+    if account == GITHUB_ACCOUNT {
+        delete_entry(LEGACY_SERVICE, account)?;
+    }
     Ok(())
+}
+
+/// Persist the active GitHub host profile (issue #52). The profile is
+/// revalidated before writing so an insecure host can never be stored.
+pub fn save_host_profile(profile: &HostProfile) -> Result<(), String> {
+    profile.validate()?;
+    let payload =
+        serde_json::to_string(profile).map_err(|e| format!("encode GitHub host profile: {e}"))?;
+    entry(HOST_PROFILE_ACCOUNT)?
+        .set_password(&payload)
+        .map_err(|e| format!("keyring: {e}"))
+}
+
+/// Read the stored host profile. `None` means "no profile configured", which
+/// callers treat as the GitHub.com default. A corrupt or tampered entry is an
+/// error, never a silent fallback to GitHub.com with someone else's token.
+pub fn read_host_profile() -> Result<Option<HostProfile>, String> {
+    match entry(HOST_PROFILE_ACCOUNT)?.get_password() {
+        Ok(value) => {
+            let profile: HostProfile = serde_json::from_str(&value).map_err(|e| {
+                format!("the stored GitHub host profile is invalid ({e}); set it again in Settings")
+            })?;
+            profile.validate()?;
+            Ok(Some(profile))
+        }
+        Err(keyring::error::Error::NoEntry) => Ok(None),
+        Err(e) => Err(format!("keyring: {e}")),
+    }
 }
 
 pub fn has_llm_api_key() -> Result<bool, String> {

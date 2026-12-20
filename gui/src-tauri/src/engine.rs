@@ -57,7 +57,7 @@ pub struct DryRunArgs {
     pub llm: LlmSettings,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmSettings {
     pub base_url: String,
@@ -698,6 +698,30 @@ fn engine_candidates(command: &str) -> Vec<PathBuf> {
 /// processes often inherit a smaller PATH than an interactive shell, so a
 /// `pip install --user` or `uv tool install` binary in a standard location is
 /// accepted too.
+/// Issue #49 — run `apsis policy-resolve --json --source SPEC…` through the
+/// allowlisted engine launcher so Console profiles resolve against trusted,
+/// pinned sources instead of local heuristics alone.
+pub async fn resolve_policy(
+    engine: &str,
+    sources: &[String],
+    token: &str,
+) -> Result<RunOutputDto, String> {
+    if engine.trim().is_empty() {
+        return Err("Enter the engine command, for example apsis.".into());
+    }
+    if sources.is_empty() {
+        return Err("Add at least one trusted source (label=owner/repo:path[@ref]).".into());
+    }
+    let mut args = vec!["policy-resolve".to_string(), "--json".to_string()];
+    for spec in sources {
+        if spec.trim().is_empty() {
+            return Err("Trusted source specs cannot be empty.".into());
+        }
+        args.push(format!("--source={}", spec.trim()));
+    }
+    run_engine_command(engine, args, &LlmSettings::default(), Some(token), None).await
+}
+
 pub fn resolve_engine(command: &str) -> Result<String, String> {
     let trimmed = command.trim();
     if trimmed.is_empty() {

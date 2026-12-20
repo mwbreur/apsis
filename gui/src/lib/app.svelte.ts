@@ -8,10 +8,12 @@ import {
   type CredentialStatusDto,
   type EngineLogEvent,
   type EngineStatusEvent,
+  type HostProfileDto,
   type LlmSettings,
   type PrDetailDto,
   type PrDto,
   type RepoDto,
+  type TrustedPolicyResult,
   type RunOutputDto
 } from './api';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -263,6 +265,8 @@ export class AppState {
   detailLoading = $state(false);
   detailError = $state<string | null>(null);
   credentialStatus = $state<CredentialStatusDto | null>(null);
+  githubHost = $state<HostProfileDto | null>(null);
+  githubHostError = $state<string | null>(null);
   workspace = $state('');
   engine = $state('apsis');
   engineArgsText = $state('');
@@ -354,9 +358,15 @@ export class AppState {
     // Policy profiles and drift detection — enterprise governance
     policyProfiles = $state<PolicyProfileDto[]>([]);
     activeProfile = $state<string | null>(null);
-    driftDetected = $state<DriftReportDto | null>(null);
-    driftLoading = $state(false);
-    driftError = $state<string | null>(null);
+  driftDetected = $state<DriftReportDto | null>(null);
+  driftLoading = $state(false);
+  driftError = $state<string | null>(null);
+  // Issue #49 — trusted resolver wiring: profiles resolved by the engine's
+  // `policy-resolve` instead of local heuristics alone.
+  trustedPolicy = $state<TrustedPolicyResult | null>(null);
+  trustedPolicySources = $state('');
+  trustedPolicyError = $state<string | null>(null);
+  trustedPolicyLoading = $state(false);
 
     get filteredRepos(): RepoDto[] {
     const q = this.repoQuery.trim().toLowerCase();
@@ -478,6 +488,29 @@ export class AppState {
     };
     this.policyProfiles.push(profile);
     this.activeProfile = id;
+  }
+
+  /** Issue #49 — resolve comma-separated source specs via the engine's
+   * trusted policy resolver and surface the resolved document. */
+  async importTrustedPolicy(): Promise<void> {
+    const specs = this.trustedPolicySources
+      .split(',')
+      .map((spec) => spec.trim())
+      .filter(Boolean);
+    if (specs.length === 0) {
+      this.trustedPolicyError =
+        'Add at least one source spec, e.g. organization=owner/repo:policies/org.yaml@main.';
+      return;
+    }
+    this.trustedPolicyLoading = true;
+    this.trustedPolicyError = null;
+    try {
+      this.trustedPolicy = await api.resolveTrustedPolicy(this.engine, specs);
+    } catch (err) {
+      this.trustedPolicyError = errorMessage(err);
+    } finally {
+      this.trustedPolicyLoading = false;
+    }
   }
 
   checkPolicyDrift(profileId: string): void {
@@ -848,6 +881,7 @@ export class AppState {
     try {
       this.githubSaved = await api.hasToken();
       this.credentialStatus = await api.credentialStatus();
+      void this.loadGithubHost();
     } catch (err) {
       this.settingsError = `Could not read token status: ${errorMessage(err)}`;
     }
@@ -855,6 +889,27 @@ export class AppState {
 
     closeSettings(): void {
       this.settingsOpen = false;
+    }
+
+    async loadGithubHost(): Promise<void> {
+      if (!isTauri()) return;
+      try {
+        this.githubHost = await api.githubHost();
+        this.githubHostError = null;
+      } catch (err) {
+        this.githubHostError = errorMessage(err);
+      }
+    }
+
+    async saveGithubHost(input: string): Promise<void> {
+      this.settingsError = null;
+      this.githubHostError = null;
+      try {
+        // Blank input resets to the github.com default (issue #52).
+        this.githubHost = await api.setGithubHost(input);
+      } catch (err) {
+        this.githubHostError = errorMessage(err);
+      }
     }
 
     async saveGitHubToken(): Promise<void> {

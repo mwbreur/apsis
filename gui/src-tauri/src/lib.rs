@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod engine;
 pub mod github;
+pub mod host;
 
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use github::{AccountDto, Api, PrDetailDto, PrPageDto, RepoPageDto};
+use host::HostProfile;
 
 #[derive(Clone)]
 struct PendingDeviceAuth {
@@ -73,11 +75,22 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
+/// The host profile that defines where this Console talks to GitHub and under
+/// which keyring account its credential lives (#52). No configured profile
+/// means GitHub.com; a corrupt entry is an error, never a silent fallback.
+fn current_profile() -> Result<HostProfile, String> {
+    Ok(auth::read_host_profile()?.unwrap_or_else(HostProfile::github))
+}
+
+fn current_credential_account() -> Result<String, String> {
+    Ok(current_profile()?.credential_account())
+}
+
 fn stored_token(state: &AppState) -> Result<Option<String>, String> {
     if let Some(token) = state.token() {
         return Ok(Some(token));
     }
-    match auth::read_token() {
+    match auth::read_token(&current_credential_account()?) {
         Ok(token) => Ok(Some(token)),
         // Do not turn a keyring failure into "signed out"; the caller needs
         // to distinguish a storage problem from a missing credential.
@@ -115,7 +128,7 @@ async fn refresh_access_token(
         .ok_or_else(|| "GitHub did not return a refreshed access token".to_string())?;
     let next_refresh = response.refresh_token.unwrap_or(refresh_token);
     let expiry = unix_now().saturating_add(response.expires_in.unwrap_or(28_800));
-    auth::save_token(&access)?;
+    auth::save_token(&current_credential_account()?, &access)?;
     auth::save_app_session(&next_refresh, &client_id, expiry)?;
     state.set_token(Some(access.clone()));
     Ok(Some(access))
@@ -169,7 +182,9 @@ async fn token_from_state(state: &AppState) -> Result<Option<String>, String> {
         Err(err) => {
             if refresh_failure_is_fatal(&err) {
                 // The credential itself is rejected; the user must reauthorize.
-                let _ = auth::clear_token();
+                if let Ok(account) = current_credential_account() {
+                    let _ = auth::clear_token(&account);
+                }
                 let _ = auth::clear_app_session();
                 state.set_token(None);
                 return Err(format!(
@@ -190,9 +205,10 @@ fn token_needs_refresh(expires_at: u64, now: u64) -> bool {
 }
 
 async fn api_from_state(state: &AppState) -> Result<Api, String> {
+    let profile = current_profile()?;
     token_from_state(state)
         .await?
-        .map(Api::from_token)
+        .map(|token| Api::with_token(profile, token))
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())
 }
 
@@ -246,27 +262,6 @@ struct CredentialStatusDto {
     valid: bool,
     /// Why the credential is unusable, when it is.
     error: Option<String>,
-}
-
-/// The exact read-only permissions the Console needs from a GitHub App.
-///
-/// Kept next to the code so the documentation and the actual API calls stay
-/// in sync.
-const REQUIRED_APP_PERMISSIONS: &[(&str, &str)] = &[
-    ("Metadata", "read-only"),
-    ("Contents", "read-only"),
-    ("Pull requests", "read-only"),
-    ("Issues", "read-only"),
-    ("Checks", "read-only"),
-    ("Commit statuses", "read-only"),
-    ("Actions", "read-only"),
-];
-
-fn required_app_permissions() -> Vec<String> {
-    REQUIRED_APP_PERMISSIONS
-        .iter()
-        .map(|(name, level)| format!("{name}: {level}"))
-        .collect()
 }
 
 fn device_error_is_terminal(error: &str) -> bool {
@@ -434,7 +429,7 @@ async fn poll_github_app_login(state: State<'_, AppState>) -> Result<DeviceAuthP
     if !pending_device_still_tracked(&state, &pending) {
         return Err("GitHub App login was cancelled.".into());
     }
-    auth::save_token(&access)?;
+    auth::save_token(&current_credential_account()?, &access)?;
     auth::save_app_session(&refresh, &pending.client_id, expires_at)?;
     state.set_token(Some(access.clone()));
     *state
@@ -442,14 +437,16 @@ async fn poll_github_app_login(state: State<'_, AppState>) -> Result<DeviceAuthP
         .lock()
         .map_err(|_| "device login state unavailable".to_string())? = None;
 
-    match Api::from_token(access).whoami().await {
+    match Api::with_token(current_profile()?, access).whoami().await {
         Ok(account) => Ok(DeviceAuthPollDto {
             complete: true,
             interval: pending.interval,
             account: Some(account),
         }),
         Err(err) => {
-            let _ = auth::clear_token();
+            if let Ok(account) = current_credential_account() {
+                let _ = auth::clear_token(&account);
+            }
             let _ = auth::clear_app_session();
             state.set_token(None);
             Err(err)
@@ -524,11 +521,14 @@ async fn save_token(state: State<'_, AppState>, token: String) -> Result<Account
     // Clear the App session before replacing the PAT. If this fails, abort
     // without changing the credential so the old authentication stays intact.
     auth::clear_app_session()?;
-    github::save_token(&token)?;
+    auth::save_token(&current_credential_account()?, &token)?;
     // Keep the token in memory for this session as well as the keyring, so the
     // first repository load does not depend on a second keyring read.
     state.set_token(Some(token.clone()));
-    match Api::from_token(token.clone()).whoami().await {
+    match Api::with_token(current_profile()?, token.clone())
+        .whoami()
+        .await
+    {
         Ok(account) => Ok(account),
         Err(err) => {
             if is_verification_server_error(&err) {
@@ -538,7 +538,9 @@ async fn save_token(state: State<'_, AppState>, token: String) -> Result<Account
                 return Err(format!("{err} Your token was saved; retry."));
             }
             // Don't leave an unusable token in the keychain or memory.
-            let _ = github::clear_token();
+            if let Ok(account) = current_credential_account() {
+                let _ = auth::clear_token(&account);
+            }
             state.set_token(None);
             Err(err)
         }
@@ -553,7 +555,19 @@ async fn whoami(state: State<'_, AppState>) -> Result<AccountDto, String> {
 
 #[tauri::command]
 fn has_token() -> Result<bool, String> {
-    github::has_token()
+    auth::has_token(&current_credential_account()?)
+}
+
+#[tauri::command]
+fn get_github_host() -> Result<Option<HostProfile>, String> {
+    auth::read_host_profile()
+}
+
+#[tauri::command]
+fn set_github_host(input: String) -> Result<HostProfile, String> {
+    let profile = HostProfile::parse(&input)?;
+    auth::save_host_profile(&profile)?;
+    Ok(profile)
 }
 
 #[tauri::command]
@@ -561,7 +575,7 @@ fn clear_token(state: State<'_, AppState>) -> Result<(), String> {
     // Remove the access token first. If the App refresh entry cannot be
     // removed, the app is already signed out of the access token; report the
     // leftover cleanup error instead of leaving a valid PAT behind.
-    let token_result = github::clear_token();
+    let token_result = auth::clear_token(&current_credential_account()?);
     let app_result = auth::clear_app_session();
     state.set_token(None);
     match (token_result, app_result) {
@@ -712,6 +726,30 @@ async fn dry_run(
     .await
 }
 
+/// Issue #49 — resolve trusted policy profiles through the engine's
+/// `policy-resolve --json` so the Console is wired to the trusted resolver.
+#[tauri::command]
+async fn resolve_trusted_policy(
+    state: State<'_, AppState>,
+    engine: String,
+    sources: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    let token = token_from_state(&state)
+        .await?
+        .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
+    let out = engine::resolve_policy(&engine, &sources, &token).await?;
+    if out.exit_code != Some(0) {
+        let detail = out.stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("policy-resolve exited with status {:?}", out.exit_code)
+        } else {
+            detail.to_string()
+        });
+    }
+    serde_json::from_str(&out.stdout)
+        .map_err(|err| format!("policy-resolve returned invalid JSON: {err}"))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::new())
@@ -724,6 +762,9 @@ pub fn run() {
             whoami,
             has_token,
             clear_token,
+            get_github_host,
+            set_github_host,
+            resolve_trusted_policy,
             save_llm_api_key,
             has_llm_api_key,
             clear_llm_api_key,

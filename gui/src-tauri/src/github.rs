@@ -3,12 +3,15 @@
 //! Everything here is read-only: repository/PR metadata and check runs. The engine
 //! (Apsis) remains the only component that writes to GitHub. Tokens are read from the
 //! OS keyring by the Tauri commands; this module never sees a token in a URL or argv.
+//!
+//! Issue #52: every request goes to endpoints derived from the validated host
+//! profile ([`crate::host::HostProfile`]) — GitHub.com keeps its fixed public
+//! API URLs, an Enterprise Server instance gets `{host}/api/v3` and
+//! `{host}/graphql`. There is no way to point the client at an arbitrary API URL.
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-use crate::auth;
-
-const API: &str = "https://api.github.com";
+use crate::host::HostProfile;
 
 // --------------------------------------------------------------------------- DTOs
 
@@ -374,22 +377,13 @@ fn map_list_pr(pr: ListPrNode) -> PrDto {
     }
 }
 
-// --------------------------------------------------------------------------- keyring (thin wrappers)
-
-pub fn has_token() -> Result<bool, String> {
-    auth::has_token()
-}
-
-pub fn save_token(token: &str) -> Result<(), String> {
-    auth::save_token(token)
-}
-
-pub fn clear_token() -> Result<(), String> {
-    auth::clear_token()
-}
-
 /// Issue #57: only https targets may receive a redirected authenticated call;
 /// http is tolerated solely for loopback hosts (documented local test mode).
+/// Cross-host credential leaks are handled in two layers: this policy refuses
+/// insecure redirect targets outright, and reqwest strips sensitive headers
+/// (the `bearer_auth` Authorization header included) whenever a redirect crosses
+/// to a different host or port, so the token can never follow a redirect to
+/// another origin.
 fn redirect_target_allowed(url: &reqwest::Url) -> bool {
     match url.scheme() {
         "https" => true,
@@ -424,10 +418,21 @@ fn redirect_policy() -> reqwest::redirect::Policy {
 pub struct Api {
     client: reqwest::Client,
     token: String,
+    /// The validated host this client is allowed to talk to. Endpoints are
+    /// derived from it; nothing else can redirect the token elsewhere.
+    profile: HostProfile,
 }
 
 impl Api {
+    /// Client for the default GitHub.com host (kept for callers that do not
+    /// carry a profile, e.g. the GitHub-only live smoke test).
     pub fn from_token(token: String) -> Self {
+        Self::with_token(HostProfile::github(), token)
+    }
+
+    /// Client bound to one validated host profile. All REST and GraphQL URLs
+    /// are derived from `profile`; the token is only ever sent there.
+    pub fn with_token(profile: HostProfile, token: String) -> Self {
         let client = reqwest::Client::builder()
             .user_agent("apsis-console")
             .timeout(std::time::Duration::from_secs(30))
@@ -437,21 +442,15 @@ impl Api {
             .redirect(redirect_policy())
             .build()
             .expect("build HTTP client");
-        Self { client, token }
-    }
-
-    pub fn from_keyring() -> Result<Self, String> {
-        let token = auth::entry("github")?
-            .get_password()
-            .map_err(|e| format!("not signed in ({e})"))?;
-        if token.is_empty() {
-            return Err("not signed in".into());
+        Self {
+            client,
+            token,
+            profile,
         }
-        Ok(Self::from_token(token))
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{API}{path}")
+        format!("{}{}", self.profile.rest_base(), path)
     }
 
     async fn graphql_response(
@@ -463,7 +462,7 @@ impl Api {
         for attempt in 0..3 {
             let result = self
                 .client
-                .post(format!("{API}/graphql"))
+                .post(self.profile.graphql_url())
                 .bearer_auth(&self.token)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")

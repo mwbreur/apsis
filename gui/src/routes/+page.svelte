@@ -15,6 +15,7 @@
   } from '../lib/listing';
   
   let token = $state('');
+  let githubHostInput = $state('');
   let githubAppClientId = $state('');
   
   // Pagination state
@@ -379,6 +380,39 @@
         {:else}
           <div class="empty">No policy profiles defined.</div>
         {/each}
+      </div>
+      <div class="trusted-policy">
+        <h3>Trusted policy resolver</h3>
+        <p class="muted small">
+          Resolve profiles from pinned trusted sources through the engine
+          (<code>apsis policy-resolve --json</code>) — issue #49 — instead of local heuristics alone.
+        </p>
+        <label class="field">
+          <span>Source specs (comma-separated)</span>
+          <input
+            bind:value={app.trustedPolicySources}
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="organization=owner/repo:policies/org.yaml@main, repository=owner/repo:policies/repo.yaml"
+          />
+        </label>
+        <button class="ghost small" disabled={app.trustedPolicyLoading} onclick={() => void app.importTrustedPolicy()}>
+          {app.trustedPolicyLoading ? 'Resolving…' : 'Resolve trusted policy'}
+        </button>
+        {#if app.trustedPolicyError}
+          <p class="muted small">{app.trustedPolicyError}</p>
+        {/if}
+        {#if app.trustedPolicy}
+          <div class="drift-report">
+            <h3>Resolved trusted policy</h3>
+            <p class="muted small">
+              version {app.trustedPolicy.version ?? 'unknown'} • constraints applied:
+              {app.trustedPolicy.constraints_applied ? 'yes' : 'no'}
+            </p>
+            <pre>{JSON.stringify(app.trustedPolicy.effective ?? {}, null, 2)}</pre>
+          </div>
+        {/if}
       </div>
       {#if app.driftDetected}
         <div class="drift-report">
@@ -855,6 +889,10 @@
           {#if app.credentialStatus && app.credentialStatus.kind !== 'none'}
             <div class="credential-info">
               <p class="muted small">
+                <strong>Host:</strong>
+                {app.githubHost?.kind === 'enterprise' ? `${app.githubHost.scheme}://${app.githubHost.hostname}` : 'github.com (default)'}
+              </p>
+              <p class="muted small">
                 <strong>Method:</strong> {app.credentialStatus.kind === 'pat' ? 'Personal access token' : 'GitHub App device flow'}
               </p>
               {#if app.credentialStatus.kind === 'github_app'}
@@ -879,6 +917,20 @@
                 </div>
               {/if}
             </div>
+            <label class="field">
+              <span>GitHub Enterprise host</span>
+              <input
+                bind:value={githubHostInput}
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://git.example.com — blank resets to github.com"
+              />
+            </label>
+            <button class="ghost small" onclick={() => void app.saveGithubHost(githubHostInput)}>Save host</button>
+            {#if app.githubHostError}
+              <p class="muted small">{app.githubHostError}</p>
+            {/if}
           {/if}
           
           <label class="field wide">

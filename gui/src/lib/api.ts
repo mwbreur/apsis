@@ -41,6 +41,14 @@ export interface AccountDto {
   avatarUrl?: string;
 }
 
+/** GitHub Enterprise host profile (issue #52). `kind` is 'github.com' or
+ * 'enterprise'; the backend rejects private/loopback hosts fail-closed. */
+export interface HostProfileDto {
+  kind: string;
+  hostname: string;
+  scheme: string;
+}
+
 export interface RepoDto {
   nameWithOwner: string;
   name: string;
@@ -201,6 +209,10 @@ export const api = {
   hasToken: () => invoke<boolean>('has_token'),
   whoami: () => invoke<AccountDto>('whoami'),
   credentialStatus: () => invoke<CredentialStatusDto>('credential_status'),
+  githubHost: () => invoke<HostProfileDto>('get_github_host'),
+  setGithubHost: (input: string) => invoke<HostProfileDto>('set_github_host', { input }),
+  resolveTrustedPolicy: (engine: string, sources: string[]) =>
+    invoke<TrustedPolicyResult>('resolve_trusted_policy', { engine, sources }),
   saveToken: (token: string) => invoke<AccountDto>('save_token', { token }),
   startGithubAppLogin: (clientId: string) => invoke<DeviceAuthStartDto>('start_github_app_login', { clientId }),
   pollGithubAppLogin: () => invoke<DeviceAuthPollDto>('poll_github_app_login'),
@@ -272,4 +284,11 @@ export function timeAgo(iso: string): string {
     }
   }
   return 'just now';
+}
+/** Resolved trusted-policy document from `apsis policy-resolve --json` (issue #49). */
+export interface TrustedPolicyResult {
+  version?: number | string;
+  effective?: { settings?: Record<string, unknown>; constraints?: Record<string, unknown> };
+  sources?: unknown[];
+  constraints_applied?: boolean;
 }
