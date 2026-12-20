@@ -71,7 +71,9 @@ def test_apply_refuses_patch_touching_paths_outside_allowed(tmp_path):
     # Control: with b.txt in the allowed set the same patch applies.
     assert ws.apply(diff, allowed={"a.txt", "b.txt"})
     with open(os.path.join(ws_path, "b.txt"), "rb") as fh:
-        assert fh.read() == b"B\n"
+        # Windows CI applies CRLF conversion via git autocrlf; compare
+            # newline-normalised bytes so the test is platform-proof.
+            assert fh.read().replace(b"\r\n", b"\n") == b"B\n"
 
 
 def test_apply_refuses_new_file_outside_allowed(tmp_path):
