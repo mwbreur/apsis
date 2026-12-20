@@ -138,13 +138,11 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: release-output/*-*-linux-*.appimage
-          release-file: release-output/apsis-source-sbom.spdx.json
-      - name: Attest Windows NSIS and SBOM provenance
+                - name: Attest Windows NSIS and SBOM provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: release-output/*.exe
-          release-file: release-output/apsis-source-sbom.spdx.json
-      - uses: actions/upload-artifact@v4
+                - uses: actions/upload-artifact@v4
         with:
           name: apsis-provenance
           path: release-output/*
