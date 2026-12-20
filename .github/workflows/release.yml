@@ -153,6 +153,17 @@ jobs:
         with:
           name: apsis-macos-dmg
           path: release-output
+      - name: Normalize bundle filenames for publishing
+        run: |
+          # Tauri bundles the app as "Apsis Console_..." (space). Spaces break
+          # xargs-based checksums and diverge from the dotted asset names users
+          # saw in previous releases, so rename to the dotted form first.
+          cd release-output
+          shopt -s nullglob
+          for f in *" "*; do
+            mv -- "$f" "${f// /.}"
+          done
+          ls -1
       - name: Regenerate checksum manifests from final published names
         run: |
           # Build jobs wrote SHA256SUMS against Tauri's raw bundle filenames, but
