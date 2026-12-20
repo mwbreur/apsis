@@ -100,8 +100,8 @@ export interface PrDto {
   createdAt: string;
   updatedAt: string;
   url: string;
-  headRef: string;
-  baseRef: string;
+  headRef: string | null;
+  baseRef: string | null;
 }
 
 export interface CheckRunDto {
@@ -194,8 +194,8 @@ export interface PrDetailDto {
   createdAt: string;
   updatedAt: string;
   labels: LabelDto[];
-  headRef: string;
-  baseRef: string;
+  headRef: string | null;
+  baseRef: string | null;
   headSha: string;
   checks: CheckSummaryDto;
   checkRuns: CheckRunDto[];

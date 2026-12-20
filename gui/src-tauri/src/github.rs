@@ -152,8 +152,11 @@ pub struct PrDto {
     pub created_at: String,
     pub updated_at: String,
     pub url: String,
-    pub head_ref: String,
-    pub base_ref: String,
+    /// Branch names, exactly as GitHub reports them: `None` when the ref came
+    /// back null (merged PRs whose head branch was deleted report
+    /// `"headRef": null` and must not fail the whole page deserialization).
+    pub head_ref: Option<String>,
+    pub base_ref: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -215,8 +218,8 @@ pub struct PrDetailDto {
     pub created_at: String,
     pub updated_at: String,
     pub labels: Vec<LabelDto>,
-    pub head_ref: String,
-    pub base_ref: String,
+    pub head_ref: Option<String>,
+    pub base_ref: Option<String>,
     pub head_sha: String,
     pub checks: CheckSummaryDto,
     pub check_runs: Vec<CheckRunDto>,
@@ -239,8 +242,8 @@ struct ListPrNode {
     updated_at: String,
     author: Option<ListAuthor>,
     labels: Option<ListLabels>,
-    head_ref: ListRef,
-    base_ref: ListRef,
+    head_ref: Option<ListRef>,
+    base_ref: Option<ListRef>,
     commits: ListCommits,
 }
 
@@ -372,8 +375,8 @@ fn map_list_pr(pr: ListPrNode) -> PrDto {
         created_at: pr.created_at,
         updated_at: pr.updated_at,
         url: pr.url,
-        head_ref: pr.head_ref.name,
-        base_ref: pr.base_ref.name,
+        head_ref: pr.head_ref.map(|r| r.name),
+        base_ref: pr.base_ref.map(|r| r.name),
     }
 }
 
@@ -866,8 +869,8 @@ impl Api {
             updated_at: String,
             author: Option<Author>,
             labels: Option<Labels>,
-            head_ref: RefFull,
-            base_ref: Ref,
+            head_ref: Option<RefFull>,
+            base_ref: Option<Ref>,
             commits: Commits,
         }
         #[derive(Deserialize)]
@@ -1039,8 +1042,8 @@ impl Api {
                         .collect()
                 })
                 .unwrap_or_default(),
-            head_ref: pr.head_ref.name,
-            base_ref: pr.base_ref.name,
+            head_ref: pr.head_ref.map(|r| r.name),
+            base_ref: pr.base_ref.map(|r| r.name),
             head_sha,
             checks,
             check_runs: runs,
@@ -1068,8 +1071,8 @@ impl Api {
             updated_at: String,
             user: User,
             labels: Vec<Label>,
-            head: Head,
-            base: Ref,
+            head: Option<Head>,
+            base: Option<Ref>,
         }
 
         #[derive(Deserialize)]
@@ -1101,18 +1104,19 @@ impl Api {
             ))
             .await?;
 
+        let head_sha = pr.head.as_ref().map(|h| h.sha.clone()).unwrap_or_default();
         let mut runs: Vec<CheckRunDto> = Vec::new();
         let mut saw_check_runs = false;
         let mut saw_statuses = false;
 
-        if !pr.head.sha.is_empty() {
-            if let Ok(check_runs) = self.check_runs(owner, name, &pr.head.sha).await {
+        if !head_sha.is_empty() {
+            if let Ok(check_runs) = self.check_runs(owner, name, &head_sha).await {
                 if !check_runs.is_empty() {
                     saw_check_runs = true;
                     runs.extend(check_runs);
                 }
             }
-            if let Ok(statuses) = self.commit_status(owner, name, &pr.head.sha).await {
+            if let Ok(statuses) = self.commit_status(owner, name, &head_sha).await {
                 if !statuses.is_empty() {
                     saw_statuses = true;
                     runs.extend(statuses);
@@ -1161,9 +1165,9 @@ impl Api {
                     color: label.color,
                 })
                 .collect(),
-            head_ref: pr.head.r#ref,
-            base_ref: pr.base.r#ref,
-            head_sha: pr.head.sha,
+            head_ref: pr.head.map(|h| h.r#ref),
+            base_ref: pr.base.map(|r| r.r#ref),
+            head_sha,
             checks,
             check_runs: runs,
         })
@@ -1454,6 +1458,46 @@ mod tests {
         assert_eq!(dto.state, PrState::Open);
         assert_eq!(dto.merged_at, None);
         assert_eq!(dto.mergeable, Some(true));
+    }
+
+    #[test]
+    fn map_list_pr_tolerates_null_head_and_base_refs() {
+        // GitHub reports headRef/baseRef as null when the referenced branch
+        // was deleted — the norm for merged PRs after branch cleanup. The list
+        // query must deserialize such nodes instead of failing the whole page
+        // with "invalid type: null, expected struct ListRef" (v0.0.9 report).
+        let value = serde_json::json!({
+            "number": 13,
+            "title": "merged with deleted branch",
+            "isDraft": false,
+            "state": "MERGED",
+            "mergedAt": "2026-12-13T21:23:11Z",
+            "mergeable": "UNKNOWN",
+            "additions": 6,
+            "deletions": 6,
+            "changedFiles": 2,
+            "url": "https://github.com/o/r/pull/13",
+            "createdAt": "2026-12-13T21:23:03Z",
+            "updatedAt": "2026-12-13T21:23:15Z",
+            "author": { "login": "dev" },
+            "labels": { "nodes": [] },
+            "headRef": null,
+            "baseRef": { "name": "main" },
+            "commits": {
+                "nodes": [{ "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }]
+            }
+        });
+        let dto = map_list_pr(serde_json::from_value::<ListPrNode>(value.clone()).unwrap());
+        assert_eq!(dto.head_ref, None);
+        assert_eq!(dto.base_ref.as_deref(), Some("main"));
+        assert_eq!(dto.state, PrState::Merged);
+
+        // Both refs null must deserialize too.
+        let mut both_null = value;
+        both_null["baseRef"] = serde_json::Value::Null;
+        let dto = map_list_pr(serde_json::from_value::<ListPrNode>(both_null).unwrap());
+        assert_eq!(dto.head_ref, None);
+        assert_eq!(dto.base_ref, None);
     }
 
     #[test]
