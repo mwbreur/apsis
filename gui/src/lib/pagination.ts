@@ -99,7 +99,7 @@ export function loadedCount<T>(state: PageState<T>): number {
   return state.items.length;
 }
 
-export function hasMore(state: PageState<T>): boolean {
+export function hasMore<T>(state: PageState<T>): boolean {
   return state.hasNextPage;
 }
 

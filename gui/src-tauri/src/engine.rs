@@ -1308,6 +1308,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn run_engine_passes_token_and_captures_output() {
+        // The launcher guard (#36) refuses shells by default; this test
+        // is about token redaction / LLM env, so opt in explicitly.
+        std::env::set_var("APSIS_ENGINE_ALLOW_INTERPRETER", "1");
         let out = run_engine(
             DryRunArgs {
                 repo: "o/r".into(),
