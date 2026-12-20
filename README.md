@@ -27,7 +27,12 @@ for the security model and [gui/README.md](gui/README.md) for the console.
 
 A read-only Tauri 2 + SvelteKit console for browsing repositories and pull requests, running
 `apsis review --dry-run` or a repository-wide `apsis sweep --dry-run`, testing LLM endpoints, and
-watching live engine progress. It never writes to GitHub; the Python engine remains the only writer.
+watching live engine progress. Browsing is cursor-paginated and review history
+persists across sessions with dashboard metrics computed from real data. Exports are
+RBAC-gated, trusted policies import pinned to immutable revisions, GitHub Enterprise
+Servers are configured through fail-closed host profiles, and model usage stays inside a
+per-scan budget with provider health fallback.
+It never writes to GitHub; the Python engine remains the only writer.
 See [gui/README.md](gui/README.md) for run and auth notes.
 
 ![Apsis Console banner](gui/banner.png)
@@ -174,6 +179,18 @@ token, no writes):
 
 ```bash
 apsis llm-check
+```
+
+Run the deterministic review-quality evaluation suite — no network, no credentials:
+
+```bash
+python -m prbot.reveval --baseline evals/baseline.json
+```
+
+Export a dry-run review's findings as SARIF 2.1.0 and JSON:
+
+```bash
+apsis --dry-run review OWNER/REPO 123 --sarif-out review.sarif --json-out review.json
 ```
 
 To also run linters and fixers, pass a clone of the repo:

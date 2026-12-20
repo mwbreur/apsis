@@ -2,6 +2,17 @@
 
 This roadmap tracks implementation work from the December 2026 review. A feature is not complete merely because its proposal document exists; the implementation and its checks must be merged before release.
 
+## Implementation complete (shipped in 0.0.9)
+
+| Area | Work items | Status |
+| --- | --- | --- |
+| Console data scale | #47 #48 | Shipped — cursor pagination, persisted review history, real-data dashboard metrics |
+| Evaluation & export | #50 #51 | Shipped —  suite with baseline comparison, SARIF/JSON export |
+| LLM operations | #53 | Shipped — provider health checks, per-scan budget guardrail, automatic fallback chain |
+| Enterprise policy & audit | #54 #55 | Shipped — RBAC-gated tamper-evident audit export, trusted policy sources pinned to immutable revisions |
+| GitHub Enterprise | #49 #52 | Shipped — fail-closed GHE host profiles with per-host credential accounts |
+| Desktop testing | #56 | Shipped — Playwright end-to-end specs and axe accessibility gates (docs/testing.md) |
+
 ## Implementation complete (shipped in 0.0.8)
 
 | Area | Implementation | Status |
@@ -14,7 +25,7 @@ This roadmap tracks implementation work from the December 2026 review. A feature
 
 ## Next-release checklist
 
-- [ ] Confirm the release tag matches Python, npm, Cargo and Tauri versions (all at 0.0.8)
+- [ ] Confirm the release tag matches Python, npm, Cargo and Tauri versions (all at 0.0.9)
 - [ ] Verify the published SHA-256 manifest, SPDX SBOM and provenance attestation
 - [ ] Keep the release labeled unsigned until Authenticode signing is configured and verified
 - [ ] Register the GitHub App, enable Device Flow, and verify its read-only permissions before advertising App sign-in

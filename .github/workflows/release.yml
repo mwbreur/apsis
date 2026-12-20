@@ -239,6 +239,10 @@ jobs:
 
           * NSIS installer does not include auto-update support in this release series
           * Linux AppImage requires execute permission: chmod +x *.AppImage
+
+          ### Full change list
+
+          See [CHANGELOG.md](https://github.com/mwbreur/apsis/blob/main/CHANGELOG.md) for every fix and feature in this release.
           NOTES
           # publish job has no checkout: gh must not guess the repo from cwd
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" release-output/* \
