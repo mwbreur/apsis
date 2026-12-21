@@ -2,6 +2,16 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.13
+
+### Added
+
+- Dry-run controls in the Console: **Force re-review** and **Fresh model cache** checkboxes pass `--force` / `--fresh-model` through to the engine, and parsed results reset when the selection or LLM settings change so a stale verdict can't linger.
+- Structured dry-run readout: a verdict banner with blocking/advisory counts, waiting-on chips, and per-finding cards (severity, rule, description, reference links). When the engine writes its findings export, the Console parses that JSON instead of scraping stdout; unparseable output falls back to the raw view, so nothing is hidden.
+
+### Changed
+
+- Dry-run no longer dumps raw engine stdout by default — the verdict, counts, findings and waiting-on state render as structured UI.
 ## 0.0.12
 
 ### Changed

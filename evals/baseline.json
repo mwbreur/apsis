@@ -270,7 +270,7 @@
     }
   },
   "corpus_version": "1",
-  "engine_version": "0.0.12",
+  "engine_version": "0.0.13",
   "mode": "deterministic",
   "overall": {
     "cases": 14,
