@@ -18,7 +18,7 @@ from prbot.policy_source import (
     PolicySourceSpec,
     drift_report,
     fetch_profile,
-    load_trusted_profiles,
+    load_policy_profiles,
     parse_source_spec,
     resolve_commit,
 )
@@ -209,9 +209,9 @@ def test_cli_policy_resolve_source_flag(monkeypatch, tmp_path):
     assert args.source == ["organization=acme/config:p.yml"]
     monkeypatch.setenv("PRBOT_POLICY_CACHE", str(tmp_path / "cache"))
     assert main(["policy-resolve", "--source", "garbage"]) == 2  # fail-fast, no network needed
-def test_load_trusted_profiles_success_shape():
+def test_load_policy_profiles_success_shape():
     gh = gh_with_org()
-    result = load_trusted_profiles(gh, [spec()], now=lambda: 10.0)
+    result = load_policy_profiles(gh, [spec()], now=lambda: 10.0)
     assert result["version"] == POLICY_SOURCE_VERSION
     assert result["profile_version"] == PROFILE_VERSION
     assert result["stale_sources"] == []
@@ -222,10 +222,10 @@ def test_load_trusted_profiles_success_shape():
 def test_offline_falls_back_to_last_known_good_and_names_it(tmp_path):
     cache = PolicyCache(tmp_path, ttl_seconds=100)
     gh = gh_with_org()
-    load_trusted_profiles(gh, [spec()], cache, now=lambda: 1000.0)
+    load_policy_profiles(gh, [spec()], cache, now=lambda: 1000.0)
 
     broken = FakeGH(fail_routes={"/repos/acme/config/commits/main"})
-    result = load_trusted_profiles(broken, [spec()], cache, now=lambda: 1200.0)
+    result = load_policy_profiles(broken, [spec()], cache, now=lambda: 1200.0)
     assert result["stale_sources"] == ["organization"]
     assert result["revisions"][0]["stale"] is True
     assert result["resolved"]["effective"]
@@ -234,7 +234,7 @@ def test_offline_falls_back_to_last_known_good_and_names_it(tmp_path):
 def test_offline_without_cache_never_silently_succeeds(tmp_path):
     broken = FakeGH(fail_routes={"/repos/acme/config/commits/main"})
     with pytest.raises(PolicySourceError):
-        load_trusted_profiles(broken, [spec()], PolicyCache(tmp_path))
+        load_policy_profiles(broken, [spec()], PolicyCache(tmp_path))
 
 
 def test_malicious_repository_override_still_rejected(tmp_path):
@@ -255,15 +255,15 @@ def test_malicious_repository_override_still_rejected(tmp_path):
     )
     specs = [spec("organization"), spec("repository", path=".github/policy/repo.yml")]
     with pytest.raises(ValueError, match="protected"):
-        load_trusted_profiles(gh, specs)
+        load_policy_profiles(gh, specs)
 
 
 def test_drift_report_names_paths_values_and_source():
     gh = gh_with_org()
-    baseline = load_trusted_profiles(gh, [spec()], now=lambda: 1.0)
+    baseline = load_policy_profiles(gh, [spec()], now=lambda: 1.0)
     changed_org = "settings:\n  checks:\n    ci:\n      enabled: false\n"
     gh2 = gh_with_org(org_text=changed_org)
-    candidate = load_trusted_profiles(gh2, [spec()], now=lambda: 2.0)
+    candidate = load_policy_profiles(gh2, [spec()], now=lambda: 2.0)
     rows = drift_report(baseline, candidate)
     assert rows == [{
         "path": "checks.ci.enabled",
@@ -275,8 +275,8 @@ def test_drift_report_names_paths_values_and_source():
 
 def test_drift_report_empty_for_identical_policies():
     gh = gh_with_org()
-    a = load_trusted_profiles(gh, [spec()], now=lambda: 1.0)
-    b = load_trusted_profiles(gh, [spec()], now=lambda: 2.0)
+    a = load_policy_profiles(gh, [spec()], now=lambda: 1.0)
+    b = load_policy_profiles(gh, [spec()], now=lambda: 2.0)
     assert drift_report(a, b) == []
 
 

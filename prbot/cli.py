@@ -362,7 +362,7 @@ def cmd_policy_resolve(args, gh) -> int:
 
 def _policy_source_resolve(args, gh) -> int:
     """Resolve trusted policy sources pinned to immutable revisions (issue #53)."""
-    from .policy_source import PolicyCache, PolicySourceError, load_trusted_profiles, parse_source_spec
+    from .policy_source import PolicyCache, PolicySourceError, load_policy_profiles, parse_source_spec
 
     try:
         specs = [parse_source_spec(spec) for spec in args.source]
@@ -377,7 +377,7 @@ def _policy_source_resolve(args, gh) -> int:
             return 2
     cache_dir = os.environ.get("PRBOT_POLICY_CACHE") or os.path.expanduser("~/.cache/apsis/policy")
     try:
-        result = load_trusted_profiles(gh, specs, PolicyCache(cache_dir))
+        result = load_policy_profiles(gh, specs, PolicyCache(cache_dir))
     except PolicySourceError as exc:
         log.error("trusted policy unavailable: %s", exc)
         return 2

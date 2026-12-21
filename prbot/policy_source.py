@@ -180,7 +180,7 @@ class PolicyCache:
         self._save(data)
 
 
-def load_trusted_profiles(
+def load_policy_profiles(
     gh: Any,
     specs: list[PolicySourceSpec],
     cache: PolicyCache | None = None,

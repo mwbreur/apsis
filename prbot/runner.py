@@ -88,7 +88,7 @@ def _trusted_policy_block(gh, cfg: Config, notes: list[str]) -> dict[str, Any] |
     sources = section.get("sources") or []
     if not sources:
         return None
-    from .policy_source import PolicyCache, PolicySourceError, PolicySourceSpec, load_trusted_profiles
+    from .policy_source import PolicyCache, PolicySourceError, PolicySourceSpec, load_policy_profiles
 
     specs = [
         PolicySourceSpec(label=source["label"], repo=source["repo"], path=source["path"],
@@ -101,7 +101,7 @@ def _trusted_policy_block(gh, cfg: Config, notes: list[str]) -> dict[str, Any] |
     except (TypeError, ValueError):
         ttl = 3600.0
     try:
-        loaded = load_trusted_profiles(gh, specs, PolicyCache(cache_dir, ttl_seconds=ttl))
+        loaded = load_policy_profiles(gh, specs, PolicyCache(cache_dir, ttl_seconds=ttl))
     except PolicySourceError as exc:
         notes.append(
             f"Trusted policy sources could not be verified ({exc}); this review used "
