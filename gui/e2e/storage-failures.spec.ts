@@ -26,7 +26,10 @@ test('view selection works in-session and survives corruption when writes throw'
   });
   await waitForConsole(page);
   const viewSelect = page.locator('[data-testid="view-select"]');
-  await expect(viewSelect).toHaveValue('needs-attention'); // corrupt value rejected → default
+  // Corrupt values are rejected and fall back to '' ("All views"): with storage
+  // writes throwing, showing everything is the safe default — a view that
+  // silently filtered (the old needs-attention default) would hide PRs.
+  await expect(viewSelect).toHaveValue('');
   await viewSelect.selectOption('drafts');
   await expect(viewSelect).toHaveValue('drafts'); // in-session selection sticks despite write failure
   await expect(page.locator('.banner.error')).toHaveCount(0);
