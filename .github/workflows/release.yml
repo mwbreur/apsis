@@ -145,7 +145,7 @@ jobs:
           find . -maxdepth 1 -name '*-setup.exe' | sed 's|^\\./||' | sort | xargs -r sha256sum > SHA256SUMS-windows.txt
           cat SHA256SUMS-linux.txt SHA256SUMS-windows.txt
       - name: Generate source SBOM
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: spdx-json
