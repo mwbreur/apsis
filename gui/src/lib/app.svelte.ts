@@ -270,7 +270,14 @@ export class AppState {
   githubHostError = $state<string | null>(null);
   workspace = $state('');
   engine = $state('apsis');
-  engineArgsText = $state('');
+  /** Top-level engine flags chosen via the dry-run panel dropdown; they ride in
+   *  engine_args because argparse accepts them before the subcommand. */
+  engineVerbose = $state(false);
+  engineGitCredentials = $state(false);
+  /** Review-level flag (--no-lint) — a dedicated command parameter, because
+   *  splicing it into engine_args would put it before the subcommand where
+   *  argparse rejects it as an unknown top-level option. */
+  dryRunNoLint = $state(false);
   engineLocating = $state(false);
   engineError = $state<string | null>(null);
   llmSettings = $state<LlmSettings>(loadLlmSettings());
@@ -1087,6 +1094,16 @@ export class AppState {
     }
   }
 
+  /** Flags selected via the dry-run panel dropdown. Top-level flags (--verbose,
+   *  --use-git-credentials) ride along on every engine call; review-level flags
+   *  like --no-lint have their own dedicated command parameter instead. */
+  private extraEngineArgs(): string[] {
+    const flags: string[] = [];
+    if (this.engineVerbose) flags.push('--verbose');
+    if (this.engineGitCredentials) flags.push('--use-git-credentials');
+    return flags;
+  }
+
   async runDryRun(): Promise<void> {
       const selectedRepo = this.selectedRepo;
       const selectedNumber = this.selectedNumber;
@@ -1121,9 +1138,7 @@ export class AppState {
     }
 
     const [owner, name] = selectedRepo.split('/');
-    const engineArgs = this.engineArgsText.trim()
-      ? this.engineArgsText.trim().split(/\s+/)
-      : [];
+    const engineArgs = this.extraEngineArgs();
     const runId = this.newRunId();
     try {
       const result = await this.runLive(
@@ -1146,7 +1161,8 @@ export class AppState {
             this.llmSettings,
             runId,
             this.dryRunForce,
-            this.dryRunFreshModel
+            this.dryRunFreshModel,
+            this.dryRunNoLint
           )
       );
       if (
@@ -1234,9 +1250,7 @@ export class AppState {
     persistLlmSettings(this.llmSettings);
     this.llmSettingsSaved = true;
 
-    const engineArgs = this.engineArgsText.trim()
-      ? this.engineArgsText.trim().split(/\s+/)
-      : [];
+    const engineArgs = this.extraEngineArgs();
     const runId = this.newRunId();
     try {
       const result = await this.runLive(
@@ -1303,9 +1317,7 @@ export class AppState {
       Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(100, Math.floor(parsedLimit)) : 20;
 
     const [owner, name] = this.selectedRepo.split('/');
-    const engineArgs = this.engineArgsText.trim()
-      ? this.engineArgsText.trim().split(/\s+/)
-      : [];
+    const engineArgs = this.extraEngineArgs();
     const runId = this.newRunId();
     try {
       const result = await this.runLive(

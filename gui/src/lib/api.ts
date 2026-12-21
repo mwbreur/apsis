@@ -269,8 +269,9 @@ export const api = {
     llm: LlmSettings,
     runId: string,
     force: boolean,
-    freshModel: boolean
-  ) => invoke<DryRunResultDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm, runId, force, freshModel }),
+    freshModel: boolean,
+    noLint: boolean
+  ) => invoke<DryRunResultDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm, runId, force, freshModel, noLint }),
   testLlmConnection: (
     engine: string,
     engineArgs: string[],

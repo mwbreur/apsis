@@ -958,10 +958,17 @@
                   <span>Engine</span>
                   <input bind:value={app.engine} placeholder="apsis" spellcheck="false" />
                 </label>
-                <label class="field">
-                  <span>Engine args</span>
-                  <input bind:value={app.engineArgsText} placeholder="run apsis" spellcheck="false" />
-                </label>
+                <div class="field">
+                  <span>Engine flags</span>
+                  <details class="flags-dropdown">
+                    <summary>{[app.engineVerbose && '--verbose', app.engineGitCredentials && '--use-git-credentials', app.dryRunNoLint && '--no-lint'].filter(Boolean).join(' ') || 'None'}</summary>
+                    <div class="flags-panel">
+                      <label title="Print engine actions as they are executed — useful when no output is visible at all."><input type="checkbox" bind:checked={app.engineVerbose} /> --verbose</label>
+                      <label title="Pass your GitHub identity as the Actor when running commands a user would otherwise have to run alone (needs a gh token read from the keychain; per-repo config overrides via repo pins)."><input type="checkbox" bind:checked={app.engineGitCredentials} /> --use-git-credentials</label>
+                      <label title="Skip the local linters entirely — engine still posts findings for review but does not run ruff/cargo clippy before posting."><input type="checkbox" bind:checked={app.dryRunNoLint} /> --no-lint</label>
+                    </div>
+                  </details>
+                </div>
               </div>
               <button class="primary small" disabled={app.dryRunRunning} onclick={() => void app.runDryRun()}>
                 {app.dryRunRunning ? 'Running engine…' : 'Run dry run'}
@@ -1985,6 +1992,14 @@
   .field input:focus {
     border-color: var(--accent);
   }
+
+  .flags-dropdown { position: relative; }
+  .flags-dropdown summary { list-style: none; cursor: pointer; background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 11px 12px; color: var(--fg); font-size: 13px; font-family: ui-monospace, SFMono-Regular, monospace; outline: none; }
+  .flags-dropdown summary::-webkit-details-marker { display: none; }
+  .flags-dropdown[open] summary { border-color: var(--accent); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  .flags-panel { position: absolute; z-index: 20; min-width: 280px; background: var(--panel); border: 1px solid var(--accent); border-top: 0; border-radius: 0 0 9px 9px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .flags-panel label { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--fg); cursor: pointer; white-space: nowrap; }
+  .flags-panel input[type="checkbox"] { accent-color: var(--accent); flex-shrink: 0; }
   
   .primary {
     width: 100%;

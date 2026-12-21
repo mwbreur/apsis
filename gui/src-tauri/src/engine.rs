@@ -122,6 +122,10 @@ pub struct DryRunArgs {
     /// Review knobs surfaced in the dry-run panel (issue #65 follow-up).
     pub force: bool,
     pub fresh_model: bool,
+    /// Skip the repo's local linters (--no-lint), a review-level flag that
+    /// cannot ride in engine_args: the Tauri command splices that list
+    /// before the subcommand, and argparse rejects unknown flags there.
+    pub no_lint: bool,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -583,6 +587,7 @@ pub fn dry_run_args(
     workspace: Option<&str>,
     force: bool,
     fresh_model: bool,
+    no_lint: bool,
     json_out: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = engine_args.to_vec();
@@ -599,6 +604,9 @@ pub fn dry_run_args(
     }
     if fresh_model {
         args.push("--fresh-model".into());
+    }
+    if no_lint {
+        args.push("--no-lint".into());
     }
     if let Some(path) = json_out.map(str::trim).filter(|p| !p.is_empty()) {
         args.push("--json-out".into());
@@ -865,6 +873,7 @@ pub async fn dry_run_review(
         args.workspace.as_deref(),
         args.force,
         args.fresh_model,
+        args.no_lint,
         Some(export_arg.as_str()),
     );
     let mut raw = run_engine_command(
@@ -885,6 +894,7 @@ pub async fn dry_run_review(
             args.workspace.as_deref(),
             args.force,
             args.fresh_model,
+            args.no_lint,
             None,
         );
         raw = run_engine_command(
@@ -1131,6 +1141,7 @@ async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, Strin
             args.workspace.as_deref(),
             args.force,
             args.fresh_model,
+            args.no_lint,
             None,
         ),
         &args.llm,
@@ -1632,12 +1643,13 @@ mod tests {
                 None,
                 false,
                 false,
+                false,
                 None
             ),
             ["run", "apsis", "--dry-run", "review", "o/r", "42"]
         );
         assert_eq!(
-            dry_run_args(&[], "o/r", 7, Some("C:/repo"), false, false, None),
+            dry_run_args(&[], "o/r", 7, Some("C:/repo"), false, false, false, None),
             ["--dry-run", "--workspace", "C:/repo", "review", "o/r", "7"]
         );
     }
@@ -1674,7 +1686,7 @@ mod tests {
     #[test]
     fn dry_run_args_ignore_blank_workspace() {
         assert_eq!(
-            dry_run_args(&[], "o/r", 1, Some("   "), false, false, None),
+            dry_run_args(&[], "o/r", 1, Some("   "), false, false, false, None),
             ["--dry-run", "review", "o/r", "1"]
         );
     }
@@ -1682,16 +1694,20 @@ mod tests {
     #[test]
     fn dry_run_appends_review_flags_after_the_subcommand() {
         assert_eq!(
-            dry_run_args(&[], "o/r", 7, None, false, false, None),
+            dry_run_args(&[], "o/r", 7, None, false, false, false, None),
             ["--dry-run", "review", "o/r", "7"]
         );
         assert_eq!(
-            dry_run_args(&[], "o/r", 7, None, true, false, None),
+            dry_run_args(&[], "o/r", 7, None, true, false, false, None),
             ["--dry-run", "review", "o/r", "7", "--force"]
         );
         assert_eq!(
-            dry_run_args(&[], "o/r", 7, None, false, true, None),
+            dry_run_args(&[], "o/r", 7, None, false, true, false, None),
             ["--dry-run", "review", "o/r", "7", "--fresh-model"]
+        );
+        assert_eq!(
+            dry_run_args(&[], "o/r", 7, None, false, false, true, None),
+            ["--dry-run", "review", "o/r", "7", "--no-lint"]
         );
         assert_eq!(
             dry_run_args(
@@ -1701,6 +1717,7 @@ mod tests {
                 None,
                 true,
                 true,
+                false,
                 Some("/tmp/export.json")
             ),
             [
@@ -1731,9 +1748,18 @@ mod tests {
 
     #[test]
     fn dry_run_json_out_flags_are_only_forwarded_when_set() {
-        let none = dry_run_args(&[], "o/r", 1, None, false, false, None);
+        let none = dry_run_args(&[], "o/r", 1, None, false, false, false, None);
         assert!(!none.iter().any(|arg| arg == "--json-out"));
-        let some = dry_run_args(&[], "o/r", 1, None, false, false, Some("/tmp/x.json"));
+        let some = dry_run_args(
+            &[],
+            "o/r",
+            1,
+            None,
+            false,
+            false,
+            false,
+            Some("/tmp/x.json"),
+        );
         assert!(some
             .iter()
             .zip(some.iter().skip(1))
@@ -1912,6 +1938,7 @@ mod tests {
                 llm: empty_llm(),
                 force: false,
                 fresh_model: false,
+                no_lint: false,
             },
             "test-token",
         )
@@ -2017,6 +2044,7 @@ mod tests {
                 },
                 force: false,
                 fresh_model: false,
+                no_lint: false,
             },
             "test-token",
         )

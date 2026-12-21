@@ -706,6 +706,7 @@ async fn dry_run(
     llm: engine::LlmSettings,
     force: bool,
     #[allow(non_snake_case)] freshModel: bool,
+    #[allow(non_snake_case)] noLint: bool,
     app: tauri::AppHandle,
     run_id: String,
 ) -> Result<engine::DryRunResultDto, String> {
@@ -722,6 +723,7 @@ async fn dry_run(
             llm,
             force,
             fresh_model: freshModel,
+            no_lint: noLint,
         },
         &token,
         app,
