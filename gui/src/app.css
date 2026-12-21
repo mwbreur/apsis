@@ -10,6 +10,10 @@
   --bad: #f87171;
   --warn: #fbbf24;
   --bad-soft: rgba(248, 113, 113, 0.1);
+  /* semantic aliases so consumers never hard-code palette values
+     (blueprint docs/CONSOLE_UI_REDESIGN.md "Visual system") */
+  --skel: #161d31;          /* mid-stop of the skeleton shimmer gradient */
+  --focus-ring: var(--accent); /* keyboard focus outline; stays synchronized with the accent */
   color-scheme: dark;
 }
 

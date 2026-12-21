@@ -1328,7 +1328,7 @@
   }
   
   .topnav-item:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
   }
   
@@ -1404,7 +1404,7 @@
   }
   
   .splitter:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
   
@@ -1986,7 +1986,7 @@
   .field input:focus-visible,
   .field select:focus-visible,
   .icon-button:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
   }
   
@@ -2033,7 +2033,7 @@
   }
   
   .skeleton {
-    background: linear-gradient(90deg, var(--panel) 25%, #161d31 50%, var(--panel) 75%);
+    background: linear-gradient(90deg, var(--panel) 25%, var(--skel) 50%, var(--panel) 75%);
     background-size: 200% 100%;
     animation: shimmer 1.2s infinite;
   }
@@ -2156,7 +2156,7 @@
   }
   
   .status-dot.done {
-    background: #2ecc71;
+    background: var(--ok);
   }
   
   @keyframes status-pulse {
@@ -2540,6 +2540,15 @@
     .repos,
     .repos-splitter {
       display: none;
+    }
+  }
+
+  /* Reduced motion (blueprint a11y): skeletons and status pulses must not
+     animate when the user asks the OS to reduce motion. Static. */
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton,
+    .status-dot.running {
+      animation: none;
     }
   }
 </style>
