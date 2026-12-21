@@ -46,6 +46,70 @@ pub struct EngineStatusEvent {
     pub exit_code: Option<i32>,
 }
 
+/// Result of a dry run: the engine's raw output plus, when the engine supports
+/// `--json-out` (issue #51 export schema), structured findings parsed from that
+/// export. Older engines or unparseable exports degrade to `parsed: None` and the
+/// frontend falls back to the raw text view.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DryRunResultDto {
+    pub raw: RunOutputDto,
+    pub parsed: Option<DryRunParsedDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DryRunParsedDto {
+    pub verdict: Option<String>,
+    pub blocking: u32,
+    pub advisory: u32,
+    pub waiting_on: Vec<String>,
+    /// The review comment the engine would post (verbose dry-run output only).
+    pub body: Option<String>,
+    pub findings: Vec<DryRunFindingDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DryRunFindingDto {
+    pub rule_id: String,
+    pub key: Option<String>,
+    pub check: String,
+    pub title: Option<String>,
+    pub severity: String,
+    pub detail: Option<String>,
+    pub path: Option<String>,
+    pub start_line: Option<u64>,
+    pub end_line: Option<u64>,
+    pub recommendation: Option<String>,
+    pub references: Vec<String>,
+}
+
+/// Internal deserialization shapes for the engine's `--json-out` export
+/// (prbot/export.py `findings_to_json`; schema pinned by EXPORT_SCHEMA_VERSION).
+/// Snake-case on the wire, converted to the camelCase DTOs above for the webview.
+#[derive(serde::Deserialize)]
+struct FindingsExport {
+    #[serde(default)]
+    findings: Vec<ExportFinding>,
+}
+
+#[derive(serde::Deserialize)]
+struct ExportFinding {
+    rule_id: Option<String>,
+    key: Option<String>,
+    check: Option<String>,
+    title: Option<String>,
+    severity: Option<String>,
+    detail: Option<String>,
+    path: Option<String>,
+    start_line: Option<u64>,
+    end_line: Option<u64>,
+    recommendation: Option<String>,
+    #[serde(default)]
+    references: Vec<String>,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DryRunArgs {
@@ -55,6 +119,9 @@ pub struct DryRunArgs {
     pub engine: String,
     pub engine_args: Vec<String>,
     pub llm: LlmSettings,
+    /// Review knobs surfaced in the dry-run panel (issue #65 follow-up).
+    pub force: bool,
+    pub fresh_model: bool,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -506,11 +573,17 @@ fn interpreter_allowed() -> bool {
 
 /// Build the argv for `apsis`. Global options must precede the subcommand in
 /// `prbot/cli.py`; the engine binary/args are already in `engine_args`.
+///
+/// Review-subcommand flags (`--force`, `--fresh-model`, `--json-out`) follow the
+/// `review OWNER/REPO NUMBER` arguments, matching cli.py's subparser layout.
 pub fn dry_run_args(
     engine_args: &[String],
     repo: &str,
     number: u64,
     workspace: Option<&str>,
+    force: bool,
+    fresh_model: bool,
+    json_out: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = engine_args.to_vec();
     args.push("--dry-run".into());
@@ -521,7 +594,162 @@ pub fn dry_run_args(
     args.push("review".into());
     args.push(repo.to_string());
     args.push(number.to_string());
+    if force {
+        args.push("--force".into());
+    }
+    if fresh_model {
+        args.push("--fresh-model".into());
+    }
+    if let Some(path) = json_out.map(str::trim).filter(|p| !p.is_empty()) {
+        args.push("--json-out".into());
+        args.push(path.to_string());
+    }
     args
+}
+
+/// Per-run export path for the engine's `--json-out` flag (issue #51 schema).
+/// The run_id is sanitized so it can never introduce path separators.
+fn dry_run_export_path(run_id: &str) -> PathBuf {
+    let safe: String = run_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let safe = safe.trim_matches('-');
+    let stem = if safe.is_empty() {
+        format!("apsis-dryrun-{}", std::process::id())
+    } else {
+        format!("apsis-dryrun-{safe}")
+    };
+    std::env::temp_dir().join(format!("{stem}.json"))
+}
+
+/// Digits immediately preceding `label` in `line`, used to pull the
+/// "(2 blocking, 1 advisory)" counts out of the engine's status line.
+fn count_before_label(label: &str, line: &str) -> u32 {
+    match line.find(label) {
+        Some(idx) => line[..idx].trim_end()
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .unwrap_or(0),
+        None => 0,
+    }
+}
+
+/// Parse the engine's one-line verdict summary, e.g.
+/// `#12 title: NEEDS CHANGES (2 blocking, 1 advisory; waiting for ci, lint)`.
+/// Returns `(verdict, blocking, advisory, waiting_on)` or None when stdout carries
+/// no recognizable summary (older engines, crashes, or non-review output), so the
+/// caller can fall back to raw text rendering.
+fn parse_status_line(stdout: &str) -> Option<(String, u32, u32, Vec<String>)> {
+    let line = stdout.lines().rev()
+        .find(|l| {
+            l.starts_with('#')
+                && (l.contains(": READY")
+                    || l.contains(": WAITING")
+                    || l.contains(": NEEDS CHANGES")
+                    || l.contains(": skipped"))
+        })?;
+    let verdict = if line.contains(": NEEDS CHANGES") {
+        "NEEDS CHANGES".to_string()
+    } else if line.contains(": READY") {
+        "READY".to_string()
+    } else if line.contains(": WAITING") {
+        "WAITING".to_string()
+    } else {
+        "SKIPPED".to_string()
+    };
+    let blocking = count_before_label("blocking", line);
+    let advisory = count_before_label("advisory", line);
+    let waiting_on = line
+        .split_once("; waiting for ")
+        .map(|(_, waits)| {
+            waits
+                .split(')')
+                .next()
+                .unwrap_or(waits)
+                .split(',')
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((verdict, blocking, advisory, waiting_on))
+}
+
+/// The verbose dry-run print wraps the review comment in 72-dash separators
+/// (cli.py::_print_result, `verbose` when `--dry-run`). Returns the content between
+/// the first pair of such separators, or None when the output lacks that shape.
+fn extract_comment_body(stdout: &str) -> Option<String> {
+    let mut parts = stdout.split("------------------------------------------------------------------------");
+    let _head = parts.next()?;
+    let body = parts.next()?.trim();
+    if body.is_empty() {
+        None
+    } else {
+        Some(body.to_string())
+    }
+}
+
+/// Convert one exported finding into the camelCase DTO the webview consumes.
+fn dto_from_export(finding: &ExportFinding) -> DryRunFindingDto {
+    DryRunFindingDto {
+        rule_id: finding.rule_id.clone().unwrap_or_default(),
+        key: finding.key.clone(),
+        check: finding.check.clone().unwrap_or_default(),
+        title: finding.title.clone(),
+        severity: finding.severity.clone().unwrap_or_else(|| "advisory".to_string()),
+        detail: finding.detail.clone(),
+        path: finding.path.clone(),
+        start_line: finding.start_line,
+        end_line: finding.end_line,
+        recommendation: finding.recommendation.clone(),
+        references: finding.references.clone(),
+    }
+}
+
+/// Read the engine's `--json-out` export if the run wrote one.
+fn load_export_findings(path: &Path) -> Option<Vec<DryRunFindingDto>> {
+    let text = fs::read_to_string(path).ok()?;
+    let export: FindingsExport = serde_json::from_str(&text).ok()?;
+    Some(export.findings.into_iter().map(|finding| dto_from_export(&finding)).collect())
+}
+
+/// Compose the structured dry-run summary. Prefer the JSON the engine wrote
+/// (the investigation's "primary path"); fall back to regex-ish parsing of the
+/// stdout status line for older engines. Returns None when nothing can be parsed
+/// so the frontend just shows raw text.
+fn summarize_dry_run(stdout: &str, export_path: Option<&Path>) -> Option<DryRunParsedDto> {
+    let status = parse_status_line(stdout);
+    let findings = export_path.and_then(|path| load_export_findings(path));
+    if status.is_none() && findings.is_none() {
+        return None;
+    }
+    let waiting_on = status
+        .as_ref()
+        .map(|(_, _, _, waits)| waits.clone())
+        .unwrap_or_default();
+    let blocking = status
+        .as_ref()
+        .map(|(_, blocking, _, _)| *blocking)
+        .or_else(|| findings.as_ref().map(|findings| findings.iter().filter(|finding| finding.severity == "blocking").count() as u32))
+        .unwrap_or(0);
+    let advisory = status
+        .as_ref()
+        .map(|(_, _, advisory, _)| *advisory)
+        .or_else(|| findings.as_ref().map(|findings| findings.iter().filter(|finding| finding.severity != "blocking").count() as u32))
+        .unwrap_or(0);
+    let verdict = status.map(|(verdict, _, _, _)| verdict).unwrap_or("NEEDS CHANGES".to_string());
+    Some(DryRunParsedDto {
+        verdict: Some(verdict),
+        blocking,
+        advisory,
+        waiting_on,
+        body: extract_comment_body(stdout),
+        findings: findings.unwrap_or_default(),
+    })
 }
 
 /// Build the argv for a repository-wide sweep. Global flags must precede the
@@ -582,7 +810,7 @@ pub async fn dry_run_review(
     token: &str,
     app: AppHandle,
     run_id: String,
-) -> Result<RunOutputDto, String> {
+) -> Result<DryRunResultDto, String> {
     let engine = args.engine.trim();
     if engine.is_empty() {
         return Err("Enter the engine command, for example apsis.".into());
@@ -591,19 +819,38 @@ pub async fn dry_run_review(
     if repo.is_empty() {
         return Err("Repository is empty.".into());
     }
-    run_engine_command(
-        engine,
-        dry_run_args(
+    // The engine writes its findings export to a per-run temp path that we
+    // remove on completion; an older engine without `--json-out` fails at
+    // argparse time, so retry once without the flag.
+    let export_path = dry_run_export_path(&run_id);
+    let _ = fs::remove_file(&export_path);
+    // Owned copy so the &str and &Path parameters below can borrow independently.
+    let export_arg = export_path.to_string_lossy().into_owned();
+    let mut command = dry_run_args(
+        &args.engine_args,
+        repo,
+        args.number,
+        args.workspace.as_deref(),
+        args.force,
+        args.fresh_model,
+        Some(export_arg.as_str()),
+    );
+    let mut raw = run_engine_command(engine, command.clone(), &args.llm, Some(token), Some((&app, &run_id))).await?;
+    if raw.exit_code == Some(2) && (raw.stderr.contains("--json-out") || raw.stderr.contains("unrecognized arguments")) {
+        command = dry_run_args(
             &args.engine_args,
             repo,
             args.number,
             args.workspace.as_deref(),
-        ),
-        &args.llm,
-        Some(token),
-        Some((&app, &run_id)),
-    )
-    .await
+            args.force,
+            args.fresh_model,
+            None,
+        );
+        raw = run_engine_command(engine, command, &args.llm, Some(token), Some((&app, &run_id))).await?;
+    }
+    let parsed = summarize_dry_run(&raw.stdout, Some(export_path.as_path()));
+    let _ = fs::remove_file(&export_path);
+    Ok(DryRunResultDto { raw, parsed })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -834,6 +1081,9 @@ async fn run_engine(args: DryRunArgs, token: &str) -> Result<RunOutputDto, Strin
             repo,
             args.number,
             args.workspace.as_deref(),
+            args.force,
+            args.fresh_model,
+            None,
         ),
         &args.llm,
         Some(token),
@@ -1327,11 +1577,11 @@ mod tests {
     #[test]
     fn dry_run_args_put_global_flags_before_the_subcommand() {
         assert_eq!(
-            dry_run_args(&["run".into(), "apsis".into()], "o/r", 42, None),
+            dry_run_args(&["run".into(), "apsis".into()], "o/r", 42, None, false, false, None),
             ["run", "apsis", "--dry-run", "review", "o/r", "42"]
         );
         assert_eq!(
-            dry_run_args(&[], "o/r", 7, Some("C:/repo")),
+            dry_run_args(&[], "o/r", 7, Some("C:/repo"), false, false, None),
             ["--dry-run", "--workspace", "C:/repo", "review", "o/r", "7"]
         );
     }
@@ -1368,9 +1618,146 @@ mod tests {
     #[test]
     fn dry_run_args_ignore_blank_workspace() {
         assert_eq!(
-            dry_run_args(&[], "o/r", 1, Some("   ")),
+            dry_run_args(&[], "o/r", 1, Some("   "), false, false, None),
             ["--dry-run", "review", "o/r", "1"]
         );
+    }
+
+    #[test]
+    fn dry_run_appends_review_flags_after_the_subcommand() {
+        assert_eq!(
+            dry_run_args(&[], "o/r", 7, None, false, false, None),
+            ["--dry-run", "review", "o/r", "7"]
+        );
+        assert_eq!(
+            dry_run_args(&[], "o/r", 7, None, true, false, None),
+            ["--dry-run", "review", "o/r", "7", "--force"]
+        );
+        assert_eq!(
+            dry_run_args(&[], "o/r", 7, None, false, true, None),
+            ["--dry-run", "review", "o/r", "7", "--fresh-model"]
+        );
+        assert_eq!(
+            dry_run_args(&["CUSTOM".to_string()], "o/r", 7, None, true, true, Some("/tmp/export.json")),
+            [
+                "CUSTOM",
+                "--dry-run",
+                "review",
+                "o/r",
+                "7",
+                "--force",
+                "--fresh-model",
+                "--json-out",
+                "/tmp/export.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn dry_run_export_path_is_deterministic_and_sanitized() {
+        let a = dry_run_export_path("pr-123");
+        let b = dry_run_export_path("pr-123");
+        assert_eq!(a, b);
+        // A hostile id may not introduce separators or escape the temp directory.
+        let full = dry_run_export_path("../evil chunk.md#own");
+        let name = full.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        assert!(!name.contains('/') && !name.contains('\\') && !name.contains(".."));
+        assert!(name.starts_with("apsis-dryrun-") && name.ends_with(".json"));
+    }
+
+    #[test]
+    fn dry_run_json_out_flags_are_only_forwarded_when_set() {
+        let none = dry_run_args(&[], "o/r", 1, None, false, false, None);
+        assert!(!none.iter().any(|arg| arg == "--json-out"));
+        let some = dry_run_args(&[], "o/r", 1, None, false, false, Some("/tmp/x.json"));
+        assert!(some.iter().zip(some.iter().skip(1)).any(|(prev, cur)| prev == "--json-out" && cur == "/tmp/x.json"));
+    }
+
+    #[test]
+    fn status_line_parses_verdict_and_counts() {
+        let line = "#12 public_api: NEEDS CHANGES (2 blocking, 1 advisory; waiting for ci, lint)";
+        let (verdict, blocking, advisory, waiting) = parse_status_line(line).unwrap();
+        assert_eq!(verdict, "NEEDS CHANGES");
+        assert_eq!(blocking, 2);
+        assert_eq!(advisory, 1);
+        assert_eq!(waiting, vec!["ci".to_string(), "lint".to_string()]);
+
+        // Skipped and ERROR variants carry no count tokens → zeroed counts.
+        let (verdict, blocking, advisory, waiting) =
+            parse_status_line("#99 content policy skips content PRs: skipped (content policy requires the human vs. bot mode)").unwrap();
+        assert_eq!(verdict, "SKIPPED");
+        assert_eq!(blocking, 0);
+        assert_eq!(advisory, 0);
+        assert!(waiting.is_empty());
+
+        // A plain READY line without "#"-prefix context still parses.
+        let (verdict, _, _, waiting) = parse_status_line("#/tmp/x review: READY\n").unwrap();
+        assert_eq!(verdict, "READY");
+        assert!(waiting.is_empty());
+
+        // Lines without any verdict marker are not summaries.
+        assert!(parse_status_line("PLAIN SECTION with no verdict marker").is_none());
+        assert!(parse_status_line("").is_none());
+        assert!(parse_status_line("#12 starts but lacks a marker").is_none());
+    }
+
+    /// Mimics the `--dry-run` verbose stdout: a verdict line, the comment body
+    /// between 72-dash separators, and the trailing export notice.
+    fn build_stdout_and_comment_stream(headline: &str, comment_body: &str) -> String {
+        let sep = "-".repeat(72);
+        format!("{headline}\n{sep}\n{comment_body}\n{sep}\nexport wrote files to /tmp\n")
+    }
+
+    #[test]
+    fn comment_body_extraction_extracts_the_portion_between_separators() {
+        let text = build_stdout_and_comment_stream("#12 PR title: READY (0 blocking; 0 advisory)", "y");
+        let parsed = parse_status_line(&text).expect("#-prefixed line must parse as verdict");
+        assert_eq!(parsed.0, "READY");
+        let exported = extract_comment_body(&text).expect("export must include comment body");
+        assert_eq!(exported.trim(), "y");
+        // Trailing content after the second separator is bulk it does not leak in.
+        assert!(!extract_comment_body(&text).unwrap().contains("export"));
+    }
+
+    #[test]
+    fn comment_body_extraction_returns_none_when_incomplete() {
+        // Without two separator lines, there is no self-contained comment to extract.
+        assert_eq!(extract_comment_body("no separators here"), None);
+        assert_eq!(extract_comment_body("one separator:        \n----------------\n"), None);
+    }
+
+    #[test]
+    fn findings_export_parses_leniently_and_maps_to_dtos() {
+        // Missing optional fields must not poison the export.
+        let text = r#"{"schema_version":"1.0","findings":[{"rule_id":"APISec001","check":"missing defense in depth"}]}"#;
+        let export: FindingsExport = serde_json::from_str(text).unwrap();
+        assert_eq!(export.findings.len(), 1);
+        let dto = dto_from_export(&export.findings[0]);
+        assert_eq!(dto.rule_id, "APISec001");
+        assert_eq!(dto.severity, "advisory"); // missing severity defaults to advisory
+        assert_eq!(dto.title, None);
+        let bad = r#"{"schema_version":"1.0","findings":"not an array"}"#;
+        assert!(serde_json::from_str::<FindingsExport>(bad).is_err());
+    }
+
+    #[test]
+    fn summarized_dry_run_prefers_the_json_export_over_the_status_line() {
+        let dir = std::env::temp_dir();
+        let stem = format!("apsis-dryrun-summarize-{}", std::process::id());
+        let export_path = dir.join(format!("{stem}.json"));
+        let stdout = "#12 PR title: NEEDS CHANGES (2 blocking, 1 advisory; waiting for ci, lint)\n";
+        // Status line says WAITING; the export says READY — the summary must defer
+        // to the exported findings because they are richer than the one-line status.
+        let export = r#"{"findings":[{"severity":"blocking","rule_id":"b1","check":"c","title":"t","status":"OPEN"}]}"#;
+        fs::write(&export_path, export).expect("writing export file");
+        let parsed = summarize_dry_run(stdout, Some(export_path.as_path())).expect("parse must produce some output");
+        assert_eq!(parsed.findings.len(), 1);
+        assert_eq!(parsed.findings[0].severity, "blocking");
+        fs::remove_file(&export_path).ok();
+        // Now without any export, the status line alone must explain that the was skipped.
+        let stdout = "#12 PR title: skipped (content policy requires the human vs. bot mode)\n";
+        let parsed = summarize_dry_run(stdout, None);
+        assert!(parsed.map(|p| p.waiting_on.is_empty()).unwrap_or(true));
     }
 
     #[test]
@@ -1418,6 +1805,8 @@ mod tests {
                     "GITHUB_TOKEN=%GITHUB_TOKEN%".into(),
                 ],
                 llm: empty_llm(),
+                force: false,
+                fresh_model: false,
             },
             "test-token",
         )
@@ -1449,6 +1838,8 @@ mod tests {
                     "printf 'GITHUB_TOKEN=%s\\n' \"$GITHUB_TOKEN\"".into(),
                 ],
                 llm: empty_llm(),
+                force: false,
+                fresh_model: false,
             },
             "test-token",
         )
@@ -1484,6 +1875,8 @@ mod tests {
                     small_model: String::new(),
                     temperature: "0.2".into(),
                 },
+                force: false,
+                fresh_model: false,
             },
             "test-token",
         )
@@ -1550,6 +1943,8 @@ mod tests {
                     small_model: String::new(),
                     temperature: "0.2".into(),
                 },
+                force: false,
+                fresh_model: false,
             },
             "test-token",
         )

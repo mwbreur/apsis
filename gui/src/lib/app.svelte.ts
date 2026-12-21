@@ -14,7 +14,8 @@ import {
   type PrDto,
   type RepoDto,
   type TrustedPolicyResult,
-  type RunOutputDto
+  type RunOutputDto,
+  type DryRunParsedDto
 } from './api';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { loadLlmSettings, saveLlmSettings as persistLlmSettings } from './api';
@@ -288,6 +289,11 @@ export class AppState {
   dryRunLog = $state<{ stdout: string; stderr: string }>({ stdout: '', stderr: '' });
   dryRunStatus = $state('Idle');
   dryRunElapsed = $state(0);
+  /** Re-review even if nothing changed (engine --force). */
+  dryRunForce = $state(false);
+  /** Request fresh model output instead of the cache (engine --fresh-model). */
+  dryRunFreshModel = $state(false);
+  dryRunParsed = $state<DryRunParsedDto | null>(null);
   llmTestRunning = $state(false);
   llmTestOutput = $state<RunOutputDto | null>(null);
   llmTestError = $state<string | null>(null);
@@ -855,6 +861,7 @@ export class AppState {
         this.detailError = null;
         this.dryRunOutput = null;
         this.dryRunError = null;
+        this.dryRunParsed = null;
 
         if (this.demo) {
           this.detail = fakeDetail(pr, demoRunsFor(pr));
@@ -885,6 +892,7 @@ export class AppState {
     this.dryRunOutput = null;
     this.dryRunError = null;
     this.dryRunLog = { stdout: '', stderr: '' };
+    this.dryRunParsed = null;
   }
 
   async openSettings(): Promise<void> {
@@ -1100,6 +1108,7 @@ export class AppState {
     }
     persistLlmSettings(this.llmSettings);
     this.llmSettingsSaved = true;
+    this.dryRunParsed = null;
 
     if (this.demo) {
       const stdout = `Demo mode: the engine was not invoked.\n\nIn the real app this is the output of:\n  apsis --dry-run review ${selectedRepo} ${selectedNumber}\n\nThe text is the dry-run summary Apsis would post, or a "waiting for lint results" message when analysis has not run.`;
@@ -1135,17 +1144,20 @@ export class AppState {
             this.engine.trim() || 'apsis',
             engineArgs,
             this.llmSettings,
-            runId
+            runId,
+            this.dryRunForce,
+            this.dryRunFreshModel
           )
       );
       if (
-        result.stdout.length >= this.dryRunLog.stdout.length &&
-        result.stderr.length >= this.dryRunLog.stderr.length
+        result.raw.stdout.length >= this.dryRunLog.stdout.length &&
+        result.raw.stderr.length >= this.dryRunLog.stderr.length
       ) {
-        this.dryRunLog = { stdout: result.stdout, stderr: result.stderr };
+        this.dryRunLog = { stdout: result.raw.stdout, stderr: result.raw.stderr };
       }
-      this.dryRunOutput = result;
-      this.dryRunStatus = `Finished · exit ${result.exitCode ?? '—'} · ${this.dryRunElapsed}s`;
+      this.dryRunOutput = result.raw;
+      this.dryRunParsed = result.parsed ?? null;
+      this.dryRunStatus = `Finished · exit ${result.raw.exitCode ?? '—'} · ${this.dryRunElapsed}s`;
     } catch (err) {
       const message = errorMessage(err);
       if (message.toLowerCase().includes('cancelled')) {

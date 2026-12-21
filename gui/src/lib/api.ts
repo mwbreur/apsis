@@ -128,6 +128,34 @@ export interface RunOutputDto {
   stderrTruncated?: boolean;
 }
 
+export interface DryRunResultDto {
+  raw: RunOutputDto;
+  parsed: DryRunParsedDto | null;
+}
+
+export interface DryRunParsedDto {
+  verdict?: string | null;
+  blocking: number;
+  advisory: number;
+  waitingOn: string[];
+  /** The review comment the engine would post (verbose dry-run only). */
+  body?: string | null;
+  findings: DryRunFindingDto[];
+}
+
+export interface DryRunFindingDto {
+  ruleId: string;
+  key?: string | null;
+  check: string;
+  title?: string | null;
+  severity: string;
+  detail?: string | null;
+  path?: string | null;
+  startLine?: number | null;
+  endLine?: number | null;
+  recommendation?: string | null;
+  references: string[];
+}
 export interface EngineLogEvent {
   runId: string;
   stream: 'stdout' | 'stderr';
@@ -239,8 +267,10 @@ export const api = {
     engine: string,
     engineArgs: string[],
     llm: LlmSettings,
-    runId: string
-  ) => invoke<RunOutputDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm, runId }),
+    runId: string,
+    force: boolean,
+    freshModel: boolean
+  ) => invoke<DryRunResultDto>('dry_run', { repo, number, workspace, engine, engineArgs, llm, runId, force, freshModel }),
   testLlmConnection: (
     engine: string,
     engineArgs: string[],

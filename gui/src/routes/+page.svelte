@@ -967,6 +967,14 @@
                 {app.dryRunRunning ? 'Running engine…' : 'Run dry run'}
               </button>
               <button class="small" disabled={!app.dryRunRunning} onclick={() => void app.cancelDryRun()}>Cancel</button>
+              <div class="dryrun-flags">
+                <label title="Re-run the review even if nothing changed since the last run">
+                  <input type="checkbox" bind:checked={app.dryRunForce} /> Force re-review
+                </label>
+                <label title="Dispose of the LLM cache and force a fresh model run">
+                  <input type="checkbox" bind:checked={app.dryRunFreshModel} /> Fresh model cache
+                </label>
+              </div>
               
               <div class="settings-actions">
                 <button class="small" onclick={() => void app.locateEngine()} disabled={app.engineLocating}>
@@ -997,12 +1005,62 @@
                     <span>{app.dryRunStatus || (app.dryRunRunning ? 'Running engine…' : 'Finished')}</span>
                     <span class="muted small">{app.dryRunElapsed}s</span>
                   </div>
-                  {#if app.dryRunLog.stdout || app.dryRunLog.stderr}
-                    <pre class="dryrun-output">{formatLog(app.dryRunLog)}</pre>
-                  {:else if app.dryRunOutput}
-                    <pre class="dryrun-output">{app.dryRunOutput.stdout}{app.dryRunOutput.stderr ? `\n--- stderr ---\n${app.dryRunOutput.stderr}` : ''}</pre>
+                  {#if app.dryRunParsed}
+                    {@const p = app.dryRunParsed}
+                    {@const verdict = (p.verdict ?? 'NEEDS CHANGES').toUpperCase()}
+                    <div class="dryrun-bar {verdict === 'READY' ? 'ok' : verdict === 'WAITING' || verdict === 'SKIPPED' ? 'warn' : 'fail'}">
+                      <span class="dryrun-verdict">{verdict}</span>
+                      <span class="muted small">blocking {p.blocking} · advisory {p.advisory}</span>
+                    </div>
+                    {#if p.waitingOn && p.waitingOn.length > 0}
+                      <div class="dryrun-waiting">
+                        <span class="muted small">Waiting on</span>
+                        {#each p.waitingOn as item}<span class="chip">{item}</span>{/each}
+                      </div>
+                    {/if}
+                    {#if p.findings && p.findings.length > 0}
+                      <div class="dryrun-findings">
+                        {#each p.findings as finding}
+                          <div class="dryrun-finding {finding.severity === 'blocking' ? 'severity-blocking' : 'severity-advisory'}">
+                            <div class="dryrun-find-head">
+                              <strong>{finding.title || finding.check || finding.ruleId}</strong>
+                              {#if finding.path}<code>{finding.path}{finding.startLine != null ? `:${finding.startLine}` : ''}</code>{/if}
+                              <span class="severity-pill {finding.severity === 'blocking' ? 'pill-blocking' : 'pill-advisory'}">{finding.severity}</span>
+                            </div>
+                            {#if finding.detail}<p class="dryrun-find-detail">{finding.detail}</p>{/if}
+                            {#if finding.references && finding.references.length > 0}
+                              <div class="dryrun-find-refs">
+                                {#each finding.references as ref}
+                                  {#if ref.startsWith('http')}<a href={ref} target="_blank" rel="noreferrer">{ref}</a>{:else}<span>{ref}</span>{/if}
+                                {/each}
+                              </div>
+                            {/if}
+                          </div>
+                        {/each}
+                      </div>
+                    {:else}
+                      <p class="muted small">No findings were reported.</p>
+                    {/if}
+                    {#if p.body}
+                      <details class="dryrun-comment">
+                        <summary>What the engine would post</summary>
+                        <pre class="dryrun-output">{p.body}</pre>
+                      </details>
+                    {/if}
+                    {#if app.dryRunLog.stdout || app.dryRunLog.stderr}
+                      <details class="dryrun-raw">
+                        <summary>Raw engine output</summary>
+                        <pre class="dryrun-output">{formatLog(app.dryRunLog)}</pre>
+                      </details>
+                    {/if}
                   {:else}
-                    <p class="muted small">Waiting for engine output…</p>
+                    {#if app.dryRunLog.stdout || app.dryRunLog.stderr}
+                      <pre class="dryrun-output">{formatLog(app.dryRunLog)}</pre>
+                    {:else if app.dryRunOutput}
+                      <pre class="dryrun-output">{app.dryRunOutput.stdout}{app.dryRunOutput.stderr ? `\n--- stderr ---\n${app.dryRunOutput.stderr}` : ''}</pre>
+                    {:else}
+                      <p class="muted small">Waiting for engine output…</p>
+                    {/if}
                   {/if}
                 </div>
               {:else}
@@ -2165,6 +2223,179 @@
   
   .status-dot.done {
     background: var(--ok);
+  }
+
+  .dryrun-flags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 0 0 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .dryrun-flags label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .dryrun-flags input {
+    accent-color: var(--accent);
+  }
+
+  .dryrun-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 2px 0 8px;
+    padding: 8px 11px;
+    border-radius: 9px;
+    font-size: 12px;
+    border: 1px solid;
+  }
+
+  .dryrun-bar.ok {
+    background: color-mix(in srgb, var(--ok) 10%, transparent);
+    border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  }
+
+  .dryrun-bar.fail {
+    background: color-mix(in srgb, var(--bad) 10%, transparent);
+    border-color: color-mix(in srgb, var(--bad) 35%, transparent);
+  }
+
+  .dryrun-bar.warn {
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  }
+
+  .dryrun-verdict {
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .dryrun-bar.ok .dryrun-verdict { color: var(--ok); }
+  .dryrun-bar.fail .dryrun-verdict { color: var(--bad); }
+  .dryrun-bar.warn .dryrun-verdict { color: var(--warn); }
+
+  .dryrun-waiting {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    margin: 0 0 8px;
+  }
+
+  .chip {
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+    color: var(--warn);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+  }
+
+  .dryrun-findings {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 2px 0 0;
+  }
+
+  .dryrun-finding {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--muted);
+    border-radius: 9px;
+    padding: 9px 11px;
+    font-size: 12px;
+  }
+
+  .dryrun-finding.severity-blocking { border-left-color: var(--bad); }
+  .dryrun-finding.severity-advisory { border-left-color: color-mix(in srgb, var(--warn) 70%, transparent); }
+
+  .dryrun-find-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .dryrun-find-head strong {
+    font-size: 12px;
+  }
+
+  .dryrun-find-head code {
+    font-size: 10px;
+    color: var(--muted);
+    word-break: break-all;
+  }
+
+  .severity-pill {
+    margin-left: auto;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    border: 1px solid;
+  }
+
+  .pill-blocking {
+    color: var(--bad);
+    background: color-mix(in srgb, var(--bad) 10%, transparent);
+    border-color: color-mix(in srgb, var(--bad) 35%, transparent);
+  }
+
+  .pill-advisory {
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  }
+
+  .dryrun-find-detail {
+    margin: 5px 0 0;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  .dryrun-find-refs {
+    margin: 6px 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 11px;
+  }
+
+  .dryrun-find-refs a {
+    color: var(--accent);
+  }
+
+  .dryrun-find-refs span {
+    color: var(--muted);
+  }
+
+  .dryrun-comment {
+    margin: 8px 0 0;
+  }
+
+  .dryrun-comment summary,
+  .dryrun-raw summary {
+    cursor: pointer;
+    font-size: 11px;
+    color: var(--muted);
+    padding: 4px 0;
+    user-select: none;
+  }
+
+  .dryrun-comment pre,
+  .dryrun-raw pre {
+    margin-top: 6px;
   }
   
   @keyframes status-pulse {

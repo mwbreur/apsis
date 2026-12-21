@@ -704,9 +704,11 @@ async fn dry_run(
     engine: String,
     #[allow(non_snake_case)] engineArgs: Vec<String>,
     llm: engine::LlmSettings,
+    force: bool,
+    #[allow(non_snake_case)] freshModel: bool,
     app: tauri::AppHandle,
     run_id: String,
-) -> Result<engine::RunOutputDto, String> {
+) -> Result<engine::DryRunResultDto, String> {
     let token = token_from_state(&state)
         .await?
         .ok_or_else(|| "not signed in (no matching entry found in secure storage)".to_string())?;
@@ -718,6 +720,8 @@ async fn dry_run(
             engine,
             engine_args: engineArgs,
             llm,
+            force,
+            fresh_model: freshModel,
         },
         &token,
         app,
