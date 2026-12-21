@@ -14,6 +14,7 @@
     type RepoSortKey,
     type SortDir
   } from '../lib/listing';
+  import { filterByView, sortByViewRecency } from '../lib/savedViews';
   
   let token = $state('');
   let githubHostInput = $state('');
@@ -262,11 +263,17 @@
 
     // Saved views narrow the list further on top of the lifecycle filter;
     // selection stays functional in-session even when storage is blocked (#72).
-    if (savedViews === 'drafts') filtered = filtered.filter((p) => p.draft);
-    else if (savedViews === 'failing-checks') filtered = filtered.filter((p) => p.checks === 'failure');
+    // All four views are implemented via the pure preset module (#88): the
+    // pre-fix inline branches only covered drafts and failing-checks, so
+    // needs-attention and recently-updated silently did nothing.
+    filtered = filterByView(filtered, savedViews);
     
     // Apply sort
-    filtered = sortPrs(filtered, prSortBy, prSortDir);
+    // The recently-updated view is a deterministic recency-first preset that
+    // intentionally ignores the user's column/sort selection (issue #88).
+    filtered = savedViews === 'recently-updated'
+      ? sortByViewRecency(filtered)
+      : sortPrs(filtered, prSortBy, prSortDir);
     
     // Apply pagination
     const start = (prsPage - 1) * perPage;
