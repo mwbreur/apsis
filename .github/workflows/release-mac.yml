@@ -4,6 +4,13 @@ name: Release macOS DMG
 # this follow-up workflow attaches the DMG to that same release once a runner is
 # available. If it ever fails, re-run it from the Actions tab or use macos.yml for
 # an on-demand validation build.
+#
+# Security layout (CodeQL actions/untrusted-checkout #3/#5): the source checked
+# out here comes from a workflow_run event payload, so it is treated as UNTRUSTED.
+# The build job runs with contents: read only and never writes; the privileged
+# attach job (contents: write) never checks out source — it only downloads the
+# built artifacts. Communication happens through one artifact, per CodeQL's
+# recommended untrusted-checkout pattern.
 on:
   workflow_run:
     workflows: ["Release"]
@@ -18,13 +25,15 @@ concurrency:
 
 jobs:
   build-mac:
-    name: Build and attach macOS DMG
+    name: Build macOS DMG (untrusted source, read-only token)
     if: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v') }}
     runs-on: macos-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - name: Resolve release tag
         id: meta
@@ -49,6 +58,7 @@ jobs:
           repository: mwbreur/apsis
           ref: ${{ steps.meta.outputs.tag }}
           path: apsis
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -97,13 +107,34 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: apsis/gui/src-tauri/target/release/bundle/dmg/*.dmg
+      - name: Upload DMG bundle (artifact handoff to the privileged job)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-release-assets
+          path: |
+            apsis/gui/src-tauri/target/release/bundle/dmg/*.dmg
+            apsis/gui/src-tauri/target/release/bundle/dmg/SHA256SUMS-macos.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  attach-mac-release:
+    name: Attach macOS DMG to release (privileged, no source checkout)
+    needs: build-mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built DMG bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-release-assets
+          path: dmg
       - name: Attach DMG to release
-        working-directory: apsis/gui
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.meta.outputs.tag }}
+          TAG: ${{ needs.build-mac.outputs.tag }}
         run: |
           gh release view "$TAG" -R mwbreur/apsis --json assets >/dev/null 2>&1 || { echo "::error::release $TAG does not exist"; exit 1; }
-          cd src-tauri/target/release/bundle/dmg
+          cd dmg
           # Upload DMG and its checksum manifest in one call so the asset list is atomic.
           gh release upload "$TAG" --clobber ./*.dmg SHA256SUMS-macos.txt
