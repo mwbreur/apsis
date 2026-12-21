@@ -1,7 +1,8 @@
 name: macOS Build
-# Tag-triggered macOS builds now live in release.yml (build-macos job) so the
-# published release always contains the DMG (#40). This workflow stays for
-# on-demand validation builds only.
+# Tag-triggered macOS builds are decoupled from publishing: release.yml ships
+# Windows+Linux immediately, and release-mac.yml attaches the DMG to the same
+# release once a runner is free (mac congestion can no longer hold back a
+# release). This workflow stays for on-demand validation builds only.
 on:
   workflow_dispatch:
 
@@ -19,7 +20,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22

@@ -1228,7 +1228,12 @@
 
 <style>
   .shell {
-    min-height: 100vh;
+    /* Definite height so panes cap to the viewport and scroll internally.
+       min-height alone let tall content (e.g. a long repo list) stretch the
+       whole window past 100vh, dragging the top bar off-screen. */
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
   }
@@ -1369,6 +1374,9 @@
     display: grid;
     place-items: center;
     padding: 32px 20px;
+    /* Setup/login view must stay reachable on short windows now that the
+       shell no longer grows with content. */
+    overflow-y: auto;
   }
   
   .workspace {
