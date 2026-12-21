@@ -2,6 +2,23 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.12
+
+### Changed
+
+- Console visual design system: hard-coded colors replaced by semantic tokens (skeleton shimmer uses `--skel`, status dot unified on `var(--ok)`, focus outlines via `--focus-ring`) (#70).
+
+### Fixed
+
+- Saved views now give observable feedback and survive storage failures instead of silently dropping (#72).
+- E2E suite no longer flakes on IPv6 localhost resolution — the preview server is pinned to IPv4.
+
+### Added
+
+- Enterprise Console UI redesign blueprint (docs/CONSOLE_UI_REDESIGN.md) defining the phased delivery order: correctness → responsive access → test enforcement → visual tokens → polish (#71).
+- Reduced-motion accessibility: `prefers-reduced-motion` disables shimmer and status-pulse animations, enforced by a dedicated e2e gate (#70).
+- Test coverage for policy-profile governance boundaries (#68) and saved-view observability.
+
 ## 0.0.11
 
 ### Fixed

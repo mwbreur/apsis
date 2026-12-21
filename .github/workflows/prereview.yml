@@ -67,14 +67,14 @@ jobs:
           if [ -n "${HOME:-}" ]; then printf '::add-mask::%s\n' "$HOME"; fi
           model_key="${APSIS_LLM_API_KEY:-${PRBOT_LLM_API_KEY:-}}"
           if [ -n "$model_key" ]; then printf '::add-mask::%s\n' "$model_key"; fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Create Apsis installation token
         if: (vars.APSIS_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) != 'user' && (vars.APSIS_APP_ID || vars.PRBOT_APP_ID) != ''
         id: apsis-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ vars.APSIS_APP_ID || vars.PRBOT_APP_ID }}
           private-key: ${{ secrets.APSIS_APP_PRIVATE_KEY || secrets.PRBOT_APP_PRIVATE_KEY }}

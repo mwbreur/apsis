@@ -1,0 +1,109 @@
+name: Release macOS DMG
+# Tag-triggered releases no longer wait on macOS runners (congestion used to hold
+# back every release). The main Release workflow publishes Windows+Linux first;
+# this follow-up workflow attaches the DMG to that same release once a runner is
+# available. If it ever fails, re-run it from the Actions tab or use macos.yml for
+# an on-demand validation build.
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-mac-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  build-mac:
+    name: Build and attach macOS DMG
+    if: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v') }}
+    runs-on: macos-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Resolve release tag
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The workflow_run event exposes no checkout; fetch the exact ref the
+          # Release run used so the DMG matches the published assets byte-for-byte.
+          git init -q apsis-src
+          cd apsis-src
+          git fetch --depth 1 origin "$HEAD_SHA"
+          git checkout -q FETCH_HEAD
+          if [ ! -f .github/workflows/release-mac.yml ]; then
+            echo "::error::release-mac.yml is missing at $HEAD_SHA — push it to main first"
+            exit 1
+          fi
+          echo "tag=$HEAD_BRANCH" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mwbreur/apsis
+          ref: ${{ steps.meta.outputs.tag }}
+          path: apsis
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apsis/gui/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - name: Install locked frontend dependencies
+        working-directory: apsis/gui
+        run: npm ci
+      - name: Build macOS DragNDrop
+        working-directory: apsis/gui
+        env:
+          TAURI_PLATFORM: macos
+        run: npm run tauri -- build --bundles dmg
+      - name: Normalize bundle filenames
+        working-directory: apsis/gui
+        run: |
+          BUNDLE_DIR="src-tauri/target/release/bundle/dmg"
+          [ -d "$BUNDLE_DIR" ] || { echo "::error::no dmg directory found in $BUNDLE_DIR"; ls -R src-tauri/target/release/bundle || true; exit 1; }
+          find "$BUNDLE_DIR" -maxdepth 1 -name '*.dmg' -exec verbose -s {} \; | head -5
+          # Spaces break `gh release upload` CLI parsing — normalize to dotted names.
+          cd "$BUNDLE_DIR"
+          for f in *.dmg; do
+            case "$f" in
+              *[!\ \]*) ;;
+              *) mv -- "$f" "${f// /.}";;
+            esac
+          done
+          ls -1
+      - name: Generate SHA256 checksums
+        working-directory: apsis/gui
+        run: |
+          cd src-tauri/target/release/bundle/dmg
+          sha256sum *.dmg > SHA256SUMS-macos.txt
+          cat SHA256SUMS-macos.txt
+      - name: Generate source SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: apsis
+          format: spdx-json
+          output-file: apsis-source-sbom.spdx.json
+      - name: Attest macOS DMG provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: apsis/gui/src-tauri/target/release/bundle/dmg/*.dmg
+      - name: Attach DMG to release
+        working-directory: apsis/gui
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          gh release view "$TAG" -R mwbreur/apsis --json assets >/dev/null 2>&1 || { echo "::error::release $TAG does not exist"; exit 1; }
+          cd src-tauri/target/release/bundle/dmg
+          # Upload DMG and its checksum manifest in one call so the asset list is atomic.
+          gh release upload "$TAG" --clobber ./*.dmg SHA256SUMS-macos.txt
