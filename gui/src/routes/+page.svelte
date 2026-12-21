@@ -259,6 +259,11 @@
     // Filters key off the PR lifecycle state, never `mergeable`: a mergeable
     // open PR is open, not merged (issue #46).
     filtered = filterPrs(filtered, prFilter);
+
+    // Saved views narrow the list further on top of the lifecycle filter;
+    // selection stays functional in-session even when storage is blocked (#72).
+    if (savedViews === 'drafts') filtered = filtered.filter((p) => p.draft);
+    else if (savedViews === 'failing-checks') filtered = filtered.filter((p) => p.checks === 'failure');
     
     // Apply sort
     filtered = sortPrs(filtered, prSortBy, prSortDir);
@@ -767,6 +772,12 @@
             <option value="newest">Sort by newest</option>
             <option value="checks">Sort by check state</option>
             <option value="files">Sort by changed files</option>
+          </select>
+          <select class="search small" aria-label="Saved view" data-testid="view-select" value={savedViews} onchange={($event) => setView(($event.target as HTMLSelectElement).value as typeof savedViews)}>
+            <option value="needs-attention">Needs attention</option>
+            <option value="failing-checks">Failing checks</option>
+            <option value="drafts">Drafts</option>
+            <option value="recently-updated">Recently updated</option>
           </select>
           {#if prSortBy === 'updated' || prSortBy === 'checks' || prSortBy === 'files'}
             <span class="small">{prSortDir === 'asc' ? '↑' : '↓'}</span>
