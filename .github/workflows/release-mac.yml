@@ -34,6 +34,7 @@ jobs:
       attestations: write
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      dmg_name: ${{ steps.normalize.outputs.dmg_name }}
     steps:
       - name: Resolve release tag via GitHub API (event payload refs are taint)
         id: tag
@@ -72,24 +73,36 @@ jobs:
         run: npm run tauri -- build --bundles dmg
       - name: Normalize bundle filenames
         working-directory: apsis/gui
+        id: normalize
         run: |
           BUNDLE_DIR="src-tauri/target/release/bundle/dmg"
           [ -d "$BUNDLE_DIR" ] || { echo "::error::no dmg directory found in $BUNDLE_DIR"; ls -R src-tauri/target/release/bundle || true; exit 1; }
-          find "$BUNDLE_DIR" -maxdepth 1 -name '*.dmg' -exec verbose -s {} \; | head -5
+          # Fail loudly (not silently) when the build produced no DMG at all.
+          shopt -s nullglob
+          dmgs=( "$BUNDLE_DIR"/*.dmg )
+          [ "${#dmgs[@]}" -ge 1 ] || { echo "::error::no *.dmg found in $BUNDLE_DIR — did the Tauri build step succeed?"; ls -la "$BUNDLE_DIR" 2>/dev/null || true; exit 1; }
           # Spaces break `gh release upload` CLI parsing — normalize to dotted names.
+          # The old case-based test was unreliable: depending on shell quoting it
+          # either skipped the rename or fired a same-file mv error on clean names.
           cd "$BUNDLE_DIR"
-          for f in *.dmg; do
-            case "$f" in
-              *[!\ \]*) ;;
-              *) mv -- "$f" "${f// /.}";;
-            esac
+          for f in "${dmgs[@]}"; do
+            base="$(basename "$f")"
+            norm="$(printf '%s' "$base" | tr ' \t' '..')"
+            if [ "$norm" != "$base" ] && [ -n "$norm" ]; then mv -- "$f" "./$norm"; fi
           done
-          ls -1
+          # Portable listing (the old `find -exec verbose` invocation was not portable).
+          ls -la *.dmg
+          echo "dmg_name=$(ls -1 *.dmg | head -1)" >> "$GITHUB_OUTPUT"
       - name: Generate SHA256 checksums
         working-directory: apsis/gui
         run: |
           cd src-tauri/target/release/bundle/dmg
-          sha256sum *.dmg > SHA256SUMS-macos.txt
+          # Verify exactly one DMG exists before hashing (requirement #3): a
+          # missing or ambiguous build output must fail here, not at upload time.
+          shopt -s nullglob
+          dmgs=( *.dmg )
+          [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::expected exactly one *.dmg in $(pwd), found ${#dmgs[@]}"; exit 1; }
+          sha256sum "${dmgs[0]}" > SHA256SUMS-macos.txt
           cat SHA256SUMS-macos.txt
       - name: Generate source SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
@@ -127,8 +140,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build-mac.outputs.tag }}
+          EXPECTED_DMG: ${{ needs.build-mac.outputs.dmg_name }}
         run: |
           gh release view "$TAG" -R mwbreur/apsis --json assets >/dev/null 2>&1 || { echo "::error::release $TAG does not exist"; exit 1; }
           cd dmg
+          # Safe and idempotent re-run: remove stale DMG assets from previous
+          # runs of this workflow so a renamed or re-run build never leaves
+          # duplicates behind (requirement #6).
+          gh api "repos/mwbreur/apsis/releases/tags/$TAG" --jq ".assets[] | select(.name | endswith(\".dmg\")) | select(.name != \"$EXPECTED_DMG\") | .id" | while read -r id; do gh api -X DELETE "repos/mwbreur/apsis/releases/assets/$id"; echo "removed stale asset $id"; done
           # Upload DMG and its checksum manifest in one call so the asset list is atomic.
           gh release upload "$TAG" --clobber ./*.dmg SHA256SUMS-macos.txt
+          # Verify the upload landed: exactly the DMG we built plus its checksum
+          # manifest must be attached to the release (requirement #5).
+          assets="$(gh release view "$TAG" -R mwbreur/apsis --json assets --jq '.assets[].name')"
+          echo "release assets: $assets"
+          printf '%s\n' "$assets" | grep -qxF "$EXPECTED_DMG" || { echo "::error::expected asset $EXPECTED_DMG was not attached to release $TAG"; exit 1; }
+          printf '%s\n' "$assets" | grep -qx "SHA256SUMS-macos.txt" || { echo "::error::checksum manifest was not attached to release $TAG"; exit 1; }
