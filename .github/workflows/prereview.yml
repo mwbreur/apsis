@@ -74,7 +74,7 @@ jobs:
       - name: Create Apsis installation token
         if: (vars.APSIS_REVIEW_IDENTITY || vars.PRBOT_REVIEW_IDENTITY) != 'user' && (vars.APSIS_APP_ID || vars.PRBOT_APP_ID) != ''
         id: apsis-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ vars.APSIS_APP_ID || vars.PRBOT_APP_ID }}
           private-key: ${{ secrets.APSIS_APP_PRIVATE_KEY || secrets.PRBOT_APP_PRIVATE_KEY }}
