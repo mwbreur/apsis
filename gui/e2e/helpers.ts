@@ -169,6 +169,8 @@ export function installMockTauriBridge(page: Page, options: MockBridgeOptions = 
             }
             case 'open_external':
               return undefined;
+            case 'resolve_trusted_policy':
+              return { version: '2026.12', constraints_applied: true, effective: {} };
             case 'dry_run':
             case 'test_llm_connection':
             case 'sweep':
