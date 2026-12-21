@@ -28,7 +28,9 @@ export default defineConfig({
     }
   ],
   webServer: {
-    command: `npx vite preview --port ${PORT} --strictPort`,
+    // Bind explicitly to IPv4: CI runners may resolve "localhost" to ::1
+    // while Playwright probes 127.0.0.1, which timed out the health check.
+    command: `npx vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
