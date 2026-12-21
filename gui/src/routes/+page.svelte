@@ -291,17 +291,6 @@
     }
   }
 
-  async function loadPrs(): Promise<void> {
-    if (app.busy || !app.selectedRepo) return;
-    $: app.busy = true;
-    try {
-      app.prsLoading = true;
-    } catch (e) {
-      app.prsError = `Failed to load pull requests: ${e}`;
-    } finally {
-      $: app.busy = false;
-    }
-  }
   
   async function loadMoreRepos(): Promise<void> {
     if (app.busy || reposPage >= totalPages) return;
@@ -328,10 +317,10 @@
   function setPrFilter(f: typeof prFilter): void {
     prFilter = f;
     prsPage = 1;
-    // The component-level loadPrs() is a no-op stub outside Tauri (data is
-    // already local in demo mode) — calling it pins prsLoading and leaves
-    // skeleton rows where the filtered list should render.
-    if (!app.demo) void loadPrs();
+    // Filtering is a client-side transform of the loaded repo collection
+    // (app.prs): it must never touch prsLoading/prsError and must not call a
+    // loader — the pre-fix version called a no-op stub that pinned prsLoading
+    // true on every filter change, leaving skeleton rows up forever (#86).
   }
   
   function setRepoSortBy(s: RepoSortKey): void {
