@@ -101,6 +101,25 @@
     }
   }
 
+  // GitHub badge backgrounds are arbitrary hex from the API; derive a readable
+  // foreground per label so contrast stays WCAG-clean for any palette (#69 axe).
+  function labelTextColor(bg: string): string {
+    const normalized = /^#?[0-9a-f]{6}$/i.exec((bg ?? '').trim());
+    if (!normalized) return '#ffffff';
+    let hex = normalized[0];
+    if (hex[0] !== '#') hex = '#' + hex;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    // WCAG relative luminance via sRGB channel linearization and brightness cutoff.
+    const lum = (channel: number) => {
+      const c = channel / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    const brightness = 0.2126 * lum(r) + 0.7152 * lum(g) + 0.0722 * lum(b);
+    return brightness > 0.45 ? '#0b0d10' : '#ffffff';
+  }
+
   function startPaneDrag(which: 'repos' | 'detail', e: PointerEvent): void {
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
@@ -159,11 +178,15 @@
   }
 
   onMount(() => {
-    void app.init();
+    // Overview cards must reflect persisted review history on boot, not only
+    // after a manual Overview nav click (issue #48 follow-up gap).
+    void app.init().finally(() => app.refreshOverviewFromHistory());
     loadPaneWidths();
     initVersion();
-    // Restore saved view from localStorage
-    const stored = localStorage.getItem(VIEWS_KEY);
+    // Restore saved view from localStorage — best-effort: storage can throw in
+    // privacy modes or restricted webviews and must never break startup (#72).
+    let stored: string | null = null;
+    try { stored = localStorage.getItem(VIEWS_KEY); } catch { /* storage unavailable */ }
     const validViews: readonly string[] = ['needs-attention', 'failing-checks', 'drafts', 'recently-updated'];
     if (stored && validViews.includes(stored)) {
       savedViews = stored as typeof savedViews;
@@ -191,7 +214,7 @@
   
   // Save view to localStorage
   function saveView(): void {
-    localStorage.setItem(VIEWS_KEY, savedViews);
+    try { localStorage.setItem(VIEWS_KEY, savedViews); } catch { /* storage unavailable — view stays in-memory */ }
     viewTimestamp = new Date();
   }
   
@@ -292,13 +315,18 @@
   function setRepoFilter(f: typeof repoFilter): void {
     repoFilter = f;
     reposPage = 1;
-    loadRepos();
+    // Demo mode holds the full repo list locally; re-selecting would only
+    // spin the busy flag. Filtering is purely client-side there.
+    if (!app.demo) void loadRepos();
   }
   
   function setPrFilter(f: typeof prFilter): void {
     prFilter = f;
     prsPage = 1;
-    loadPrs();
+    // The component-level loadPrs() is a no-op stub outside Tauri (data is
+    // already local in demo mode) — calling it pins prsLoading and leaves
+    // skeleton rows where the filtered list should render.
+    if (!app.demo) void loadPrs();
   }
   
   function setRepoSortBy(s: RepoSortKey): void {
@@ -323,7 +351,7 @@
     <div class="brand">
       <img class="logo" src="/logo.png" alt="Apsis" />
       <div>
-        <span class="brand-title">Apsis Console <span class="version-badge" data-testid="app-version" title="Apsis Console version">{appVersion}</span></span>
+        <h1 class="brand-title">Apsis Console <span class="version-badge" data-testid="app-version" title="Apsis Console version">{appVersion}</span></h1>
       </div>
     </div>
     <nav class="topnav" aria-label="Primary">
@@ -363,13 +391,29 @@
     </div>
   </header>
 
+  {#if app.account && app.repos.length > 0}
+    <div class="repo-context-bar" role="region" aria-label="Active repository">
+      <span class="muted small">Active repository</span>
+      <select
+        class="search small repo-picker"
+        aria-label="Choose repository"
+        onchange={($event) => { const v = ($event.target as HTMLSelectElement).value; if (v) void app.selectRepo(v); }}
+      >
+        <option value="">Choose repository…</option>
+        {#each app.repos as repo (repo.nameWithOwner)}
+          <option value={repo.nameWithOwner} selected={app.selectedRepo === repo.nameWithOwner}>{repo.nameWithOwner}</option>
+        {/each}
+      </select>
+    </div>
+  {/if}
+
 
 
   {#if app.navSelected === 'overview' && app.account}
-    <div class="overview-dashboard">
+    <section class="overview-dashboard" aria-label="Overview dashboard">
       <div class="overview-grid">
         <div class="overview-card review-volume">
-          <h3>Review Volume</h3>
+          <h2>Review Volume</h2>
           <!-- Issue #48: totals reconcile with the persisted review history. -->
           <div class="stats">{app.overview.reviewVolume.total} recorded events</div>
           <div class="stats">{app.overview.reviewVolume.passing} approved</div>
@@ -391,13 +435,13 @@
         {#if app.overview.repositoriesNeedingAttention > 0}
           <div class="overview-card repos-needing-attention">
             <!-- Issue #48: derived from real review events (requested changes), not star counts. -->
-            <h3>Repositories With Requested Changes</h3>
+            <h2>Repositories With Requested Changes</h2>
             <span>{app.overview.repositoriesNeedingAttention}</span>
           </div>
         {/if}
         {#if app.overview.recentReviewActivity.length > 0}
           <div class="overview-card recent-activity">
-            <h3>Recent Review Activity</h3>
+            <h2>Recent Review Activity</h2>
             <div class="activity-list">
               {#each app.overview.recentReviewActivity as pr (pr.number)}
                 <div class="activity-item">
@@ -414,15 +458,15 @@
           </div>
         {/if}
       </div>
-    </div>
+    </section>
   {/if}
 
   {#if app.navSelected === 'review' && app.account}
-    <section class="review-history">
+    <section class="review-history" aria-label="Review history">
       <div class="panel-head row">
         <h2>Review History</h2>
         <div class="filter-row">
-          <select bind:value={app.reviewFilter}>
+          <select aria-label="Filter review history" bind:value={app.reviewFilter}>
             <option value="all">All</option>
             <option value="mine">Mine</option>
             <option value="by-repo">By Repository</option>
@@ -455,6 +499,7 @@
         <h2>Policy Profiles</h2>
         <button class="primary small" onclick={() => void app.createPolicyProfile()}>Create Profile</button>
       </div>
+      <p class="muted small">Local drafts only — profiles are not persisted or engine-synced; resolve a trusted policy below for authoritative state.</p>
       <div class="profile-grid">
         {#each app.policyProfiles as profile (profile.id)}
           <div class="profile-card {app.activeProfile === profile.id ? 'active' : ''}">
@@ -511,6 +556,7 @@
         <div class="drift-report">
           <h3>Drift Report — {app.driftDetected.repo}</h3>
           <p>{app.driftDetected.summary}</p>
+          <p class="muted small">Synthetic check — placeholder values, not engine-verified governance results.</p>
           <ul>
             {#each app.driftDetected.violations as violation (violation.rule)}
               <li>{violation.rule}: {violation.current} vs expected {violation.expected} (<span class="severity">{violation.severity}</span>)</li>
@@ -609,7 +655,7 @@
       class:with-detail={app.selectedNumber !== null}
       style="--w-repos: {paneRepos}px; --w-detail: {paneDetail}px"
     >
-      <aside class="repos">
+      <aside class="repos" aria-label="Repositories">
         <div class="panel-head">
           <h2>Repositories</h2>
           <span class="count">{app.repos.length}</span>
@@ -635,7 +681,7 @@
           <span class="small sort-dir" title="Sort direction">{repoSortDir === 'asc' ? '↑' : '↓'}</span>
         </div>
         <div class="repo-scroll">
-          {#if app.repos.length === 0 && !app.busy}
+          {#if !app.busy && filteredRepos().length === 0}
             <p class="muted small">No repositories match that filter.</p>
           {/if}
           
@@ -684,6 +730,9 @@
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize repositories pane"
+        aria-valuenow={paneRepos}
+        aria-valuemin={120}
+        aria-valuemax={480}
         tabindex="0"
         onpointerdown={(e) => startPaneDrag('repos', e)}
         onkeydown={(e) => paneDragKey('repos', e)}
@@ -696,7 +745,6 @@
             <span class="muted small">{app.selectedRepo ?? 'No repository selected'}</span>
           </div>
           <div class="head-actions">
-            {#if app.prsLoading}<span class="muted small">Loading…</span>{/if}
             <button
               class="ghost small"
               disabled={app.prsLoading}
@@ -707,13 +755,13 @@
           </div>
         </div>
         <div class="prs-controls">
-          <select class="search small" onchange={($event) => setPrFilter(($event.target as HTMLSelectElement).value as PrFilter)}>
+          <select class="search small" aria-label="Filter pull requests by state" onchange={($event) => setPrFilter(($event.target as HTMLSelectElement).value as PrFilter)}>
             <option value="open">Open pull requests</option>
             <option value="closed">Closed pull requests</option>
             <option value="merged">Merged pull requests</option>
             <option value="draft">Draft pull requests</option>
           </select>
-          <select class="search small" onchange={($event) => setPrSortBy(($event.target as HTMLSelectElement).value as PrSortKey)}>
+          <select class="search small" aria-label="Sort pull requests" onchange={($event) => setPrSortBy(($event.target as HTMLSelectElement).value as PrSortKey)}>
             <option value="updated">Sort by recently updated</option>
             <option value="oldest">Sort by oldest</option>
             <option value="newest">Sort by newest</option>
@@ -775,7 +823,7 @@
                   {#if pr.labels.length > 0}
                     <span class="labels">
                       {#each pr.labels.slice(0, 2) as label}
-                        <span class="label" style:background="{'#' + label.color}">{label.name}</span>
+                        <span class="label" style:background={'#' + label.color} style:color={labelTextColor(label.color)}>{label.name}</span>
                       {/each}
                     </span>
                   {/if}
@@ -796,17 +844,20 @@
       
       {#if app.selectedNumber !== null}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div
-          class="splitter detail-splitter"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize detail pane"
-          tabindex="0"
-          onpointerdown={(e) => startPaneDrag('detail', e)}
-          onkeydown={(e) => paneDragKey('detail', e)}
-        ></div>
-        <aside class="detail">
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+       <div
+         class="splitter detail-splitter"
+         role="separator"
+         aria-orientation="vertical"
+         aria-label="Resize detail pane"
+        aria-valuenow={paneDetail}
+        aria-valuemin={120}
+        aria-valuemax={720}
+         tabindex="0"
+         onpointerdown={(e) => startPaneDrag('detail', e)}
+         onkeydown={(e) => paneDragKey('detail', e)}
+       ></div>
+        <aside class="detail" aria-label="Pull request details">
           {#if app.detailLoading}
             <div class="panel-head"><h2>Pull request</h2></div>
             <div class="skeleton detail-skeleton">
@@ -832,6 +883,7 @@
                 <h2>#{app.detail.number} {app.detail.title}</h2>
               </div>
               <button class="ghost small" onclick={() => void app.openDetail(app.detail!.url)}>Open on GitHub</button>
+              <button class="ghost small detail-close" aria-label="Close details" onclick={() => app.selectedNumber = null}>✕</button>
             </div>
             
             <div class="detail-meta">
@@ -964,7 +1016,7 @@
                 <h3>Labels</h3>
                 <div class="labels">
                   {#each app.detail.labels as label}
-                    <span class="label" style:background="{'#' + label.color}">{label.name}</span>
+                    <span class="label" style:background={'#' + label.color} style:color={labelTextColor(label.color)}>{label.name}</span>
                   {/each}
                 </div>
               </section>
@@ -1211,6 +1263,7 @@
     color: var(--fg);
     display: inline-flex;
     align-items: center;
+    margin: 0;
   }
   
   .brand .version-badge {
@@ -1629,10 +1682,8 @@
   .label {
     font-size: 10px;
     font-weight: 600;
-    color: #fff;
     padding: 1px 6px;
     border-radius: 999px;
-    opacity: 0.9;
     max-width: 110px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2290,13 +2341,36 @@
     margin-top: 12px;
   }
   
+  /* Narrow-width affordances (#67): the repo picker and detail close button
+     only exist where the panes they supplement are hidden. */
+  .repo-picker,
+  .detail-close {
+    display: none;
+  }
   @media (max-width: 1100px) {
     .workspace.with-detail {
       grid-template-columns: var(--w-repos, 240px) 6px minmax(0, 1fr);
     }
-    .detail,
-    .detail-splitter {
+    .workspace:not(.with-detail) .detail,
+    .workspace:not(.with-detail) .detail-splitter {
       display: none;
+    }
+    /* Detail becomes a bottom-sheet drawer instead of disappearing (#67). */
+    .workspace.with-detail .detail {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 58vh;
+      border-right: none;
+      border-top: 1px solid var(--border);
+      background: var(--panel);
+      z-index: 40;
+      overflow-y: auto;
+      box-shadow: 0 -8px 24px rgb(0 0 0 / 0.35);
+    }
+    .detail-close {
+      display: inline-flex;
     }
   }
   
@@ -2321,7 +2395,7 @@
     min-width: 0;
   }
 
-  .overview-card h3 {
+  .overview-card h2 {
     margin: 0 0 8px;
     font-size: 11px;
     font-weight: 600;
@@ -2435,13 +2509,15 @@
       grid-template-columns: minmax(0, 1fr);
     }
     .repos,
-    .repos-splitter,
-    .detail,
-    .detail-splitter {
+    .repos-splitter {
       display: none;
     }
     .prs {
       border-right: none;
+    }
+    /* The repository pane is gone — its replacement is the header picker. */
+    .repo-picker {
+      display: block;
     }
   }
   

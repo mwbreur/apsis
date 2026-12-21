@@ -48,7 +48,7 @@ test.describe('Accessibility gate (axe-core, zero violations)', () => {
       }
     ]);
     await waitForConsole(page);
-    await page.locator('.nav-link', { hasText: 'Review History' }).click();
+    await page.locator('.topnav-item', { hasText: 'Review History' }).click();
     await expect(page.locator('.history-row')).toHaveCount(1);
     await expectNoAxeViolations(page, 'review history screen');
   });

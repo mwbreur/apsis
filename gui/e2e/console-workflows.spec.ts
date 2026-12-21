@@ -121,7 +121,7 @@ test.describe('Console workflows (demo mode)', () => {
     // The persisted entries reconcile with the Overview dashboard (issue #48).
     await expect(page.locator('.overview-card.review-volume')).toContainText('2 recorded events');
 
-    await page.locator('.nav-link', { hasText: 'Review History' }).click();
+    await page.locator('.topnav-item', { hasText: 'Review History' }).click();
     const rows = page.locator('.history-row');
     await expect(rows).toHaveCount(2);
     await expect(rows.filter({ hasText: 'mwbreur/apsis' })).toContainText('#42');
@@ -131,7 +131,7 @@ test.describe('Console workflows (demo mode)', () => {
     // localStorage — this is the persistence guarantee.
     await page.reload();
     await page.locator('[data-testid="repos-loaded"]').waitFor({ state: 'visible', timeout: 15_000 });
-    await page.locator('.nav-link', { hasText: 'Review History' }).click();
+    await page.locator('.topnav-item', { hasText: 'Review History' }).click();
     await expect(page.locator('.history-row')).toHaveCount(2);
     await expect(page.locator('.history-row').filter({ hasText: '#42' })).toBeVisible();
   });
@@ -140,7 +140,7 @@ test.describe('Console workflows (demo mode)', () => {
     seedCorruptReviewHistory(page);
     await waitForConsole(page);
 
-    await page.locator('.nav-link', { hasText: 'Review History' }).click();
+    await page.locator('.topnav-item', { hasText: 'Review History' }).click();
     await expect(page.getByText('No review history yet.')).toBeVisible();
     // No crash banner: validation recovers silently (issue #48).
     await expect(page.locator('.banner.error')).toHaveCount(0);
@@ -164,11 +164,11 @@ test.describe('Console workflows (demo mode)', () => {
   test('navigation switches between console screens', async ({ page }) => {
     await waitForConsole(page);
 
-    await page.locator('.nav-link', { hasText: 'Policy Profiles' }).click();
+    await page.locator('.topnav-item', { hasText: 'Policy Profiles' }).click();
     await expect(page.locator('section.policy-profiles')).toBeVisible();
     await expect(page.getByText('No policy profiles defined.')).toBeVisible();
 
-    await page.locator('.nav-link', { hasText: 'Overview' }).click();
+    await page.locator('.topnav-item', { hasText: 'Overview' }).click();
     await expect(page.locator('.overview-dashboard')).toBeVisible();
   });
 });

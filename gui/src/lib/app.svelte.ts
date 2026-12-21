@@ -318,14 +318,13 @@ export class AppState {
     private repoRequests = new LatestRequest<CursorPage<PrDto>>();
     private detailRequests = new LatestRequest<PrDetailDto>();
 
-    // Navigation state — top-nav destinations (settings is a modal, opened via the header button)
-    navSelected = $state<'overview' | 'repos' | 'prs' | 'review' | 'policies'>('overview');
+    // Navigation state — one entry per view section; the workspace panes
+    // (repositories, pull requests) are always-on content, not destinations (#66).
+    navSelected = $state<'overview' | 'review' | 'policies'>('overview');
 
     // Navigation menu items
     navItems = $state([
       { id: 'overview', label: 'Overview', icon: '📊' },
-      { id: 'repos', label: 'Repositories', icon: '📦' },
-      { id: 'prs', label: 'Pull Requests', icon: '🔀' },
       { id: 'review', label: 'Review History', icon: '📜' },
       { id: 'policies', label: 'Policy Profiles', icon: '🛡️' },
     ]);
@@ -657,6 +656,12 @@ export class AppState {
       } catch (err) {
         this.error = errorMessage(err);
       }
+    }
+
+    /** Called once at boot: recompute the dashboard from the persisted review
+     * history so seeded/prior-session entries show without a nav click (#60-era gap). */
+    refreshOverviewFromHistory(): void {
+      this.loadOverview();
     }
 
     async connect(token: string): Promise<void> {
