@@ -5,12 +5,12 @@ name: Release macOS DMG
 # available. If it ever fails, re-run it from the Actions tab or use macos.yml for
 # an on-demand validation build.
 #
-# Security layout (CodeQL actions/untrusted-checkout #3/#5): the source checked
-# out here comes from a workflow_run event payload, so it is treated as UNTRUSTED.
-# The build job runs with contents: read only and never writes; the privileged
-# attach job (contents: write) never checks out source — it only downloads the
-# built artifacts. Communication happens through one artifact, per CodeQL's
-# recommended untrusted-checkout pattern.
+# Security layout (CodeQL actions/untrusted-checkout #3/#5): checkout refs in this
+# file must NEVER resolve from event payload fields (workflow_run.head_sha /
+# head_branch) — that taint is what fires the rule. The tag is resolved via the
+# GitHub REST API instead, which is event-independent and authoritative. This
+# mirrors prereview.yml's clean pattern: workflow_run-triggered files may check
+# out, but only context defaults (github.sha) or API-resolved refs.
 on:
   workflow_run:
     workflows: ["Release"]
@@ -33,30 +33,24 @@ jobs:
       id-token: write
       attestations: write
     outputs:
-      tag: ${{ steps.meta.outputs.tag }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - name: Resolve release tag
-        id: meta
+      - name: Resolve release tag via GitHub API (event payload refs are taint)
+        id: tag
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          # The workflow_run event exposes no checkout; fetch the exact ref the
-          # Release run used so the DMG matches the published assets byte-for-byte.
-          git init -q apsis-src
-          cd apsis-src
-          git fetch --depth 1 origin "$HEAD_SHA"
-          git checkout -q FETCH_HEAD
-          if [ ! -f .github/workflows/release-mac.yml ]; then
-            echo "::error::release-mac.yml is missing at $HEAD_SHA — push it to main first"
-            exit 1
-          fi
-          echo "tag=$HEAD_BRANCH" >> "$GITHUB_OUTPUT"
+          # workflow_run events after a tag push expose no resolvable checkout
+          # ref; resolving the tag via the REST API gives an authoritative,
+          # event-independent source of truth (same as prereview's github.sha).
+          tag=$(gh api repos/mwbreur/apsis/releases/latest --jq .tag_name)
+          [ -n "$tag" ] || { echo "::error::no release tagged — is this a pre-release build?"; exit 1; }
+          echo "resolved tag=$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mwbreur/apsis
-          ref: ${{ steps.meta.outputs.tag }}
+          ref: ${{ steps.tag.outputs.tag }}
           path: apsis
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
