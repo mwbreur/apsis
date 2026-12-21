@@ -58,7 +58,10 @@
   
   // Saved views persistence
   const VIEWS_KEY = 'apsis-saved-views';
-  let savedViews = $state<'needs-attention' | 'failing-checks' | 'drafts' | 'recently-updated'>('needs-attention');
+  // '' = no view preset (the default): the select below offers an explicit
+  // "All views" option so a filtering view is only ever applied when chosen,
+  // never as a side effect of browser option auto-selection (#88).
+  let savedViews = $state<'' | 'needs-attention' | 'failing-checks' | 'drafts' | 'recently-updated'>('');
   let viewTimestamp = $state<Date | null>(null);
   
   // Version badge: the real app version from the Tauri runtime; the
@@ -781,6 +784,7 @@
             <option value="files">Sort by changed files</option>
           </select>
           <select class="search small" aria-label="Saved view" data-testid="view-select" value={savedViews} onchange={($event) => setView(($event.target as HTMLSelectElement).value as typeof savedViews)}>
+            <option value="">All views</option>
             <option value="needs-attention">Needs attention</option>
             <option value="failing-checks">Failing checks</option>
             <option value="drafts">Drafts</option>

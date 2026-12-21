@@ -14,8 +14,11 @@ export type SavedView = 'needs-attention' | 'failing-checks' | 'drafts' | 'recen
  * never replace the lifecycle choice. `needs-attention` keys off state+checks only
  * (never `mergeable`, issue #46). `recently-updated` is a sort preset: it returns
  * the input unchanged so the caller can order by recency instead of the user's
- * sort selection (which would make the view's order depend on transient UI state). */
-export function filterByView(prs: PrDto[], view: SavedView): PrDto[] {
+ * sort selection (which would make the view's order depend on transient UI state).
+ * `''` is the explicit no-view choice ("All views") and also passes the input
+ * through unfiltered — a filtering view is only ever applied when selected, never
+ * as a side effect of option auto-selection (#88). */
+export function filterByView(prs: PrDto[], view: SavedView | ''): PrDto[] {
   switch (view) {
     case 'needs-attention':
       return prs.filter(
