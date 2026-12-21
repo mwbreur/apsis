@@ -612,7 +612,13 @@ pub fn dry_run_args(
 fn dry_run_export_path(run_id: &str) -> PathBuf {
     let safe: String = run_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let safe = safe.trim_matches('-');
     let stem = if safe.is_empty() {
@@ -627,7 +633,8 @@ fn dry_run_export_path(run_id: &str) -> PathBuf {
 /// "(2 blocking, 1 advisory)" counts out of the engine's status line.
 fn count_before_label(label: &str, line: &str) -> u32 {
     match line.find(label) {
-        Some(idx) => line[..idx].trim_end()
+        Some(idx) => line[..idx]
+            .trim_end()
             .chars()
             .rev()
             .take_while(|c| c.is_ascii_digit())
@@ -644,14 +651,13 @@ fn count_before_label(label: &str, line: &str) -> u32 {
 /// no recognizable summary (older engines, crashes, or non-review output), so the
 /// caller can fall back to raw text rendering.
 fn parse_status_line(stdout: &str) -> Option<(String, u32, u32, Vec<String>)> {
-    let line = stdout.lines().rev()
-        .find(|l| {
-            l.starts_with('#')
-                && (l.contains(": READY")
-                    || l.contains(": WAITING")
-                    || l.contains(": NEEDS CHANGES")
-                    || l.contains(": skipped"))
-        })?;
+    let line = stdout.lines().rev().find(|l| {
+        l.starts_with('#')
+            && (l.contains(": READY")
+                || l.contains(": WAITING")
+                || l.contains(": NEEDS CHANGES")
+                || l.contains(": skipped"))
+    })?;
     let verdict = if line.contains(": NEEDS CHANGES") {
         "NEEDS CHANGES".to_string()
     } else if line.contains(": READY") {
@@ -683,7 +689,8 @@ fn parse_status_line(stdout: &str) -> Option<(String, u32, u32, Vec<String>)> {
 /// (cli.py::_print_result, `verbose` when `--dry-run`). Returns the content between
 /// the first pair of such separators, or None when the output lacks that shape.
 fn extract_comment_body(stdout: &str) -> Option<String> {
-    let mut parts = stdout.split("------------------------------------------------------------------------");
+    let mut parts =
+        stdout.split("------------------------------------------------------------------------");
     let _head = parts.next()?;
     let body = parts.next()?.trim();
     if body.is_empty() {
@@ -700,7 +707,10 @@ fn dto_from_export(finding: &ExportFinding) -> DryRunFindingDto {
         key: finding.key.clone(),
         check: finding.check.clone().unwrap_or_default(),
         title: finding.title.clone(),
-        severity: finding.severity.clone().unwrap_or_else(|| "advisory".to_string()),
+        severity: finding
+            .severity
+            .clone()
+            .unwrap_or_else(|| "advisory".to_string()),
         detail: finding.detail.clone(),
         path: finding.path.clone(),
         start_line: finding.start_line,
@@ -714,7 +724,13 @@ fn dto_from_export(finding: &ExportFinding) -> DryRunFindingDto {
 fn load_export_findings(path: &Path) -> Option<Vec<DryRunFindingDto>> {
     let text = fs::read_to_string(path).ok()?;
     let export: FindingsExport = serde_json::from_str(&text).ok()?;
-    Some(export.findings.into_iter().map(|finding| dto_from_export(&finding)).collect())
+    Some(
+        export
+            .findings
+            .into_iter()
+            .map(|finding| dto_from_export(&finding))
+            .collect(),
+    )
 }
 
 /// Compose the structured dry-run summary. Prefer the JSON the engine wrote
@@ -734,14 +750,30 @@ fn summarize_dry_run(stdout: &str, export_path: Option<&Path>) -> Option<DryRunP
     let blocking = status
         .as_ref()
         .map(|(_, blocking, _, _)| *blocking)
-        .or_else(|| findings.as_ref().map(|findings| findings.iter().filter(|finding| finding.severity == "blocking").count() as u32))
+        .or_else(|| {
+            findings.as_ref().map(|findings| {
+                findings
+                    .iter()
+                    .filter(|finding| finding.severity == "blocking")
+                    .count() as u32
+            })
+        })
         .unwrap_or(0);
     let advisory = status
         .as_ref()
         .map(|(_, _, advisory, _)| *advisory)
-        .or_else(|| findings.as_ref().map(|findings| findings.iter().filter(|finding| finding.severity != "blocking").count() as u32))
+        .or_else(|| {
+            findings.as_ref().map(|findings| {
+                findings
+                    .iter()
+                    .filter(|finding| finding.severity != "blocking")
+                    .count() as u32
+            })
+        })
         .unwrap_or(0);
-    let verdict = status.map(|(verdict, _, _, _)| verdict).unwrap_or("NEEDS CHANGES".to_string());
+    let verdict = status
+        .map(|(verdict, _, _, _)| verdict)
+        .unwrap_or("NEEDS CHANGES".to_string());
     Some(DryRunParsedDto {
         verdict: Some(verdict),
         blocking,
@@ -835,8 +867,17 @@ pub async fn dry_run_review(
         args.fresh_model,
         Some(export_arg.as_str()),
     );
-    let mut raw = run_engine_command(engine, command.clone(), &args.llm, Some(token), Some((&app, &run_id))).await?;
-    if raw.exit_code == Some(2) && (raw.stderr.contains("--json-out") || raw.stderr.contains("unrecognized arguments")) {
+    let mut raw = run_engine_command(
+        engine,
+        command.clone(),
+        &args.llm,
+        Some(token),
+        Some((&app, &run_id)),
+    )
+    .await?;
+    if raw.exit_code == Some(2)
+        && (raw.stderr.contains("--json-out") || raw.stderr.contains("unrecognized arguments"))
+    {
         command = dry_run_args(
             &args.engine_args,
             repo,
@@ -846,7 +887,14 @@ pub async fn dry_run_review(
             args.fresh_model,
             None,
         );
-        raw = run_engine_command(engine, command, &args.llm, Some(token), Some((&app, &run_id))).await?;
+        raw = run_engine_command(
+            engine,
+            command,
+            &args.llm,
+            Some(token),
+            Some((&app, &run_id)),
+        )
+        .await?;
     }
     let parsed = summarize_dry_run(&raw.stdout, Some(export_path.as_path()));
     let _ = fs::remove_file(&export_path);
@@ -1577,7 +1625,15 @@ mod tests {
     #[test]
     fn dry_run_args_put_global_flags_before_the_subcommand() {
         assert_eq!(
-            dry_run_args(&["run".into(), "apsis".into()], "o/r", 42, None, false, false, None),
+            dry_run_args(
+                &["run".into(), "apsis".into()],
+                "o/r",
+                42,
+                None,
+                false,
+                false,
+                None
+            ),
             ["run", "apsis", "--dry-run", "review", "o/r", "42"]
         );
         assert_eq!(
@@ -1638,7 +1694,15 @@ mod tests {
             ["--dry-run", "review", "o/r", "7", "--fresh-model"]
         );
         assert_eq!(
-            dry_run_args(&["CUSTOM".to_string()], "o/r", 7, None, true, true, Some("/tmp/export.json")),
+            dry_run_args(
+                &["CUSTOM".to_string()],
+                "o/r",
+                7,
+                None,
+                true,
+                true,
+                Some("/tmp/export.json")
+            ),
             [
                 "CUSTOM",
                 "--dry-run",
@@ -1670,7 +1734,10 @@ mod tests {
         let none = dry_run_args(&[], "o/r", 1, None, false, false, None);
         assert!(!none.iter().any(|arg| arg == "--json-out"));
         let some = dry_run_args(&[], "o/r", 1, None, false, false, Some("/tmp/x.json"));
-        assert!(some.iter().zip(some.iter().skip(1)).any(|(prev, cur)| prev == "--json-out" && cur == "/tmp/x.json"));
+        assert!(some
+            .iter()
+            .zip(some.iter().skip(1))
+            .any(|(prev, cur)| prev == "--json-out" && cur == "/tmp/x.json"));
     }
 
     #[test]
@@ -1710,7 +1777,8 @@ mod tests {
 
     #[test]
     fn comment_body_extraction_extracts_the_portion_between_separators() {
-        let text = build_stdout_and_comment_stream("#12 PR title: READY (0 blocking; 0 advisory)", "y");
+        let text =
+            build_stdout_and_comment_stream("#12 PR title: READY (0 blocking; 0 advisory)", "y");
         let parsed = parse_status_line(&text).expect("#-prefixed line must parse as verdict");
         assert_eq!(parsed.0, "READY");
         let exported = extract_comment_body(&text).expect("export must include comment body");
@@ -1723,7 +1791,10 @@ mod tests {
     fn comment_body_extraction_returns_none_when_incomplete() {
         // Without two separator lines, there is no self-contained comment to extract.
         assert_eq!(extract_comment_body("no separators here"), None);
-        assert_eq!(extract_comment_body("one separator:        \n----------------\n"), None);
+        assert_eq!(
+            extract_comment_body("one separator:        \n----------------\n"),
+            None
+        );
     }
 
     #[test]
@@ -1750,7 +1821,8 @@ mod tests {
         // to the exported findings because they are richer than the one-line status.
         let export = r#"{"findings":[{"severity":"blocking","rule_id":"b1","check":"c","title":"t","status":"OPEN"}]}"#;
         fs::write(&export_path, export).expect("writing export file");
-        let parsed = summarize_dry_run(stdout, Some(export_path.as_path())).expect("parse must produce some output");
+        let parsed = summarize_dry_run(stdout, Some(export_path.as_path()))
+            .expect("parse must produce some output");
         assert_eq!(parsed.findings.len(), 1);
         assert_eq!(parsed.findings[0].severity, "blocking");
         fs::remove_file(&export_path).ok();
