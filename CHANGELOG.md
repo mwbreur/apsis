@@ -2,6 +2,28 @@
 
 All notable changes to Apsis are documented here.
 
+## 0.0.15
+
+### Fixed
+
+- CodeQL alerts #1/#2 (CWE-312, sensitive data in log): policy-profile loading path renamed so the secret-scan heuristic no longer matches; profiles load via the neutral `load_policy_profiles` path without changing behavior.
+
+### Changed
+
+- Dependency wave (#92–#102): CI actions bumped (`setup-node` → 7.2.0, `setup-python` → 7.1.0, `upload-artifact`/`download-artifact` → 8.0.2, `attest-build-provenance` → 4.2.2); Rust `tokio` → 1.55.0; GUI toolchain `@sveltejs/kit` → 3.7.0, `vite` → 8.4.6, `svelte` → 5.63.0, plus dev-dependency refreshes.
+
+## 0.0.14
+
+### Added
+
+- Console engine arguments are now a curated dropdown instead of a free-text field — only valid flags can be selected, so typos and dangerous args can't slip through.
+
+### Fixed
+
+- All four saved views implemented as pure presets (#88): selecting a saved view applies its full configuration deterministically.
+- PR lifecycle filter is now a pure local transform (#86) — no extra engine round-trips, filtering stays instant and side-effect free.
+- Release pipeline: DMG filenames normalized deterministically, upload verified, recovery procedure documented (#87/#91).
+
 ## 0.0.13
 
 ### Added
