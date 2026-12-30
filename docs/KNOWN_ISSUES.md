@@ -1,6 +1,6 @@
 # Verification and open work
 
-## Verified in itsflownium/apsis
+## Verified in mwbreur/apsis
 
 - GitHub Actions ran the analysis job on ten same-repository test PRs. The original
   template's token received a 403 from the pull-request API on the private repo.
