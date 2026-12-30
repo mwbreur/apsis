@@ -25,8 +25,8 @@ This roadmap tracks implementation work from the December 2026 review. A feature
 
 ## Next-release checklist
 
-- [ ] Confirm the release tag matches Python, npm, Cargo and Tauri versions (all at 0.0.9)
-- [ ] Verify the published SHA-256 manifest, SPDX SBOM and provenance attestation
+- [x] Confirm the release tag matches Python, npm, Cargo and Tauri versions — done for v0.0.15 (pyproject, package.json/lock, Cargo.toml/lock, tauri.conf.json all aligned; evals baseline `engine_version` synced)
+- [x] Verify the published SHA-256 manifest, SPDX SBOM and provenance attestation — v0.0.15 release run: all 5 jobs success, AppImage checksum verified against SHA256SUMS-linux.txt
 - [ ] Keep the release labeled unsigned until Authenticode signing is configured and verified
 - [ ] Register the GitHub App, enable Device Flow, and verify its read-only permissions before advertising App sign-in
 
