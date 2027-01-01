@@ -340,6 +340,10 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
+## Security
+
+Please see [SECURITY.md](SECURITY.md) for private vulnerability reporting and safe-testing guidance.
+
 ## License
 
 Apsis is available under the [MIT License](LICENSE).
