@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement or a new check
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. **Never paste tokens, API keys or other secrets** in this form.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: The situation today, ideally with an example PR (public links only).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should Apsis do instead?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
