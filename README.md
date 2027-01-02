@@ -335,12 +335,15 @@ Org membership alone is not enough.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for the layout and the safety rules every change must keep, and
-[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for open work.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks and the pull-request flow,
+[AGENTS.md](AGENTS.md) for the layout and the safety rules every change must keep, and
+[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) for open work. The rest of the project
+documentation is indexed in [docs/README.md](docs/README.md).
 
 ```bash
-pip install -e ".[dev]"
-pytest -q
+pip install -e ".[dev]" ruff
+python -m pytest -q
+ruff check prbot tests
 ```
 
 ## Security

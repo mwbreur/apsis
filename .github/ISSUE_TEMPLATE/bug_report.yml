@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in Apsis does not work as expected
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please redact GitHub tokens, `APSIS_*` secrets,
+        LLM provider keys and private repository names from logs and
+        screenshots. Security vulnerabilities do not belong here — see
+        SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Apsis version or commit
+      description: "Release version (for example 0.0.15), or the commit SHA / action pin you run"
+      placeholder: "0.0.15"
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options:
+        - GitHub Action / pre-review bot
+        - Local CLI (apsis review / sweep)
+        - Desktop console (gui/)
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you do, in order? Include the relevant .github/prereview.yml settings with secrets removed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include redacted log output or the summary comment text if you have it.
+    validations:
+      required: true
