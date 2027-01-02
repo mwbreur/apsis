@@ -5,3 +5,21 @@ __pycache__/
 build/
 uv.lock
 backlog.md
+
+# Secrets and signing material — never commit.
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.p12
+*.pfx
+*.key
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_ecdsa
+id_ecdsa.*
+!*.pub
