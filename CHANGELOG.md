@@ -2,6 +2,22 @@
 
 All notable changes to Apsis are documented here.
 
+## Unreleased
+
+### Added
+
+- Security policy (`SECURITY.md`) with a private vulnerability reporting route, linked
+  from the README (#105).
+- Donation link (PayPal) in the README and `.github/FUNDING.yml`.
+
+### Fixed
+
+- Pre-review no longer waits forever for a required check named `test`: the required
+  list now names the exact matrix check runs (#106). Routing test-triggered refresh
+  runs to the Hermes runner remains open in #107.
+- README release-integrity wording: macOS and Linux AppImage desktop builds are also
+  produced by the release workflows, not only Windows NSIS.
+
 ## 0.0.15
 
 ### Fixed

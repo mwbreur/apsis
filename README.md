@@ -347,6 +347,11 @@ pytest -q
 
 Please see [SECURITY.md](SECURITY.md) for private vulnerability reporting and safe-testing guidance.
 
+## Support
+
+Apsis is free and open source. If it saves you time and you'd like to chip in, you can
+[donate via PayPal](https://paypal.me/MichielBreur) — entirely optional.
+
 ## License
 
 Apsis is available under the [MIT License](LICENSE).
@@ -355,7 +360,8 @@ Apsis is available under the [MIT License](LICENSE).
 ### Release integrity
 
 Tagged releases are validated against the Python, frontend, Rust and Tauri package versions.
-The current Windows NSIS release workflow publishes a SHA-256 manifest, an SPDX source SBOM,
-and GitHub build provenance attestations. The Windows installer is currently **unsigned** unless
-platform signing credentials are configured; provenance is not a substitute for Authenticode
-signing. Windows NSIS is the only currently automated desktop release target.
+The release workflows publish SHA-256 manifests, an SPDX source SBOM, and GitHub build
+provenance attestations for the desktop builds (Windows NSIS, macOS and Linux AppImage;
+see [docs/ROADMAP.md](docs/ROADMAP.md)). Installers are currently **unsigned** (and macOS
+builds not notarized) unless platform signing credentials are configured; provenance is
+not a substitute for Authenticode signing or notarization.
