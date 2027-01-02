@@ -9,6 +9,8 @@ All notable changes to Apsis are documented here.
 - Security policy (`SECURITY.md`) with a private vulnerability reporting route, linked
   from the README (#105).
 - Donation link (PayPal) in the README and `.github/FUNDING.yml`.
+- `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue/PR templates and a `docs/` index,
+  so Apsis's own intake is as structured as the PRs it reviews (#109).
 
 ### Fixed
 
@@ -80,7 +82,9 @@ All notable changes to Apsis are documented here.
 
 ### Added
 
-- Orbit-coverage additions from the audit: a repository review-config viewer and a pinned lint-tools viewer surfaced in the Console (#64).## 0.0.10
+- Orbit-coverage additions from the audit: a repository review-config viewer and a pinned lint-tools viewer surfaced in the Console (#64).
+
+## 0.0.10
 
 ### Fixed
 

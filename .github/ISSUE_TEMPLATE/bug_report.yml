@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Apsis version or commit
-      placeholder: e.g. v0.0.14 or the commit SHA
+      placeholder: e.g. v0.0.15 or the commit SHA
     validations:
       required: true
   - type: dropdown
