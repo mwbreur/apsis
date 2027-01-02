@@ -257,9 +257,12 @@ Otherwise PRs stay "waiting for lint results".
 | pending | A required check, lint analysis, or model review needs to finish before the PR is ready. Paused reviews and unresolved disputes over blockers are also pending. |
 | success | Nothing blocks (or a maintainer said `/bot ready`), and the PR gets `bot:ready-for-review` |
 
-Set `checks.ci.required` to the exact check names or commit-status contexts you expect (for example,
-`[test]`). With blocking CI, Apsis waits for those results even if no check has started yet. Cancelled
-or stale runs need to be rerun. Apsis also waits while GitHub is calculating mergeability.
+Set `checks.ci.required` to the exact check-run names or commit-status contexts you expect. A
+workflow job id is not a check name: if job `test` has the display name
+`Python ${{ matrix.python-version }} / ${{ matrix.os }}`, list the expanded names (for example,
+`Python 3.12 / ubuntu-latest`), not `[test]`. With blocking CI, Apsis waits for those results even
+if no check has started yet. Cancelled or stale runs need to be rerun. Apsis also waits while
+GitHub is calculating mergeability.
 
 The scheduled catch-up checks the 20 most recently updated open PRs by default. It retries pending
 model reviews and lists PRs still waiting for lint in the Actions job summary. In this repository,
