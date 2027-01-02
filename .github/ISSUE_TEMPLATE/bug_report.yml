@@ -1,50 +1,48 @@
 name: Bug report
 description: Something in Apsis does not work as expected
 title: "[Bug]: "
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Please redact GitHub tokens, `APSIS_*` secrets,
-        LLM provider keys and private repository names from logs and
-        screenshots. Security vulnerabilities do not belong here — see
-        SECURITY.md.
+        Thanks for reporting. **Never paste tokens, API keys or other secrets** -
+        redact your config first. Security vulnerabilities go through
+        [SECURITY.md](https://github.com/mwbreur/apsis/blob/main/SECURITY.md), not here.
   - type: input
     id: version
     attributes:
       label: Apsis version or commit
-      description: "Release version (for example 0.0.15), or the commit SHA / action pin you run"
-      placeholder: "0.0.15"
+      placeholder: e.g. v0.0.14 or the commit SHA
     validations:
       required: true
   - type: dropdown
-    id: part
+    id: deployment
     attributes:
-      label: Which part?
+      label: Deployment mode
       options:
-        - GitHub Action / pre-review bot
-        - Local CLI (apsis review / sweep)
-        - Desktop console (gui/)
-        - Documentation
+        - GitHub Action (examples/ workflows)
+        - Self-hosted runner (Hermes)
+        - Local / dry-run
+        - Other
     validations:
       required: true
   - type: textarea
-    id: steps
+    id: config
     attributes:
-      label: Steps to reproduce
-      description: What did you do, in order? Include the relevant .github/prereview.yml settings with secrets removed.
-    validations:
-      required: true
+      label: Relevant config (redacted)
+      description: The relevant part of .github/prereview.yml or workflow vars. Remove every secret value.
+      render: yaml
   - type: textarea
     id: expected
     attributes:
-      label: Expected behaviour
+      label: What did you expect?
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
-      label: Actual behaviour
-      description: Include redacted log output or the summary comment text if you have it.
+      label: What actually happened?
+      description: Include the pre-review comment text or log lines if you have them (redacted).
     validations:
       required: true

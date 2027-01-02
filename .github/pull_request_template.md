@@ -1,22 +1,20 @@
-## Problem
+## Summary
 
-<!-- What is broken or missing? Link the issue if there is one. -->
+<!-- What does this change and why? Link the issue it fixes, e.g. Fixes #123. -->
 
-## Solution
+## Tests
 
-<!-- What does this change do, and why this approach? -->
+<!-- Exact commands run and their result, e.g.
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check prbot tests --select F,E9,B
+Say plainly what was NOT verified. -->
 
-## Test plan
+## Safety boundary checklist
 
-<!-- Commands run and their results, or "CI only" with the reason. -->
-
-## Checklist
-
-- [ ] All tests pass (`python -m pytest -q`)
-- [ ] Lint is clean (`ruff check prbot tests`)
-- [ ] GUI touched: `npm run check` and `npm test` in `gui/` pass
-- [ ] Relevant tests added (new checks, config options, API calls — including the fake in `tests/fakes.py`)
-- [ ] CHANGELOG entry added under Unreleased
-- [ ] README / docs updated if the change is user-visible
-- [ ] No secrets, tokens, private repository names or personal data in code, tests, logs or screenshots
-- [ ] Safety rules in AGENTS.md still hold (PR code never runs privileged, untrusted data stays untrusted, fail closed)
+- [ ] PR code still never runs in the privileged job (`prbot event` runs no tools/builds on PR code)
+- [ ] Analysis results are still treated as untrusted (`load_analysis` checks repo/PR/head)
+- [ ] Tools/versions are still chosen from the base branch
+- [ ] Non-bot text posted by the bot still goes through `commenter.clean()`
+- [ ] No credentials in argv, logs or `.git/config`
+- [ ] Fail-closed behaviour kept (missing results stay pending, never silently pass)
+- [ ] No secrets, tokens or real credentials in code, tests or this PR description
