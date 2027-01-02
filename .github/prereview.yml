@@ -6,7 +6,13 @@ comments:
 
 checks:
   ci:
-    required: [test]
+    required:
+      - Python 3.10 / ubuntu-latest
+      - Python 3.10 / windows-latest
+      - Python 3.12 / ubuntu-latest
+      - Python 3.12 / windows-latest
+      - Python 3.13 / ubuntu-latest
+      - Python 3.13 / windows-latest
   llm_review:
     only_when_clean: false
     context_paths:
